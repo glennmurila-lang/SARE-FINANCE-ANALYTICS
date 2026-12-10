@@ -24,13 +24,21 @@ const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
 // ── Databases ─────────────────────────────────────────────────────────────────
 if (!fs.existsSync(path.join(__dirname, 'data'))) fs.mkdirSync(path.join(__dirname, 'data'), { recursive: true });
-const db          = Datastore.create({ filename: path.join(__dirname, 'data', 'users.db'),        autoload: true });
-const deptDb      = Datastore.create({ filename: path.join(__dirname, 'data', 'depts.db'),        autoload: true });
-const rolesDb     = Datastore.create({ filename: path.join(__dirname, 'data', 'roles.db'),        autoload: true });
-const historyDb   = Datastore.create({ filename: path.join(__dirname, 'data', 'history.db'),      autoload: true });
-const notesDb     = Datastore.create({ filename: path.join(__dirname, 'data', 'notes.db'),        autoload: true });
-const schedulesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'schedules.db'),    autoload: true });
-const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'submissions.db'),autoload: true });
+// NOTE on corruptAlertThreshold: NeDB refuses to boot at all if more than 10% of a
+// data file's lines are unreadable (protects against silently losing a wrecked file).
+// A partial/abrupt process kill (OOM, redeploy, host recycle) can leave one half-written
+// line behind, which is enough to trip that threshold and crash-loop the whole app even
+// though the other ~90%+ of the file is perfectly fine. Setting it to 1 tells NeDB to load
+// anyway and just skip unreadable lines, so a single corrupt line can never take the whole
+// server down again. See startDatastores()/loadAllDatastores() below for the boot-safety net.
+const DS_OPTS = { autoload: true, corruptAlertThreshold: 1 };
+const db          = Datastore.create({ filename: path.join(__dirname, 'data', 'users.db'),        ...DS_OPTS });
+const deptDb      = Datastore.create({ filename: path.join(__dirname, 'data', 'depts.db'),        ...DS_OPTS });
+const rolesDb     = Datastore.create({ filename: path.join(__dirname, 'data', 'roles.db'),        ...DS_OPTS });
+const historyDb   = Datastore.create({ filename: path.join(__dirname, 'data', 'history.db'),      ...DS_OPTS });
+const notesDb     = Datastore.create({ filename: path.join(__dirname, 'data', 'notes.db'),        ...DS_OPTS });
+const schedulesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'schedules.db'),    ...DS_OPTS });
+const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'submissions.db'),...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
 function parseAIJson(text) {
@@ -85,10 +93,10 @@ async function callClaudeWithContinuation({ client, model, initialMessages, max_
 // Same input data + same prompt = same cached output. Prevents inconsistent
 // numbers when the same report is analysed twice by different people.
 const crypto = require('crypto');
-const aiCacheDb = Datastore.create({ filename: path.join(__dirname, 'data', 'ai_cache.db'), autoload: true });
+const aiCacheDb = Datastore.create({ filename: path.join(__dirname, 'data', 'ai_cache.db'), ...DS_OPTS });
 // Chat with Reports — one document per user, tied to their account. No delete route exists
 // for this data by design: chat history persists on the server and is never removable.
-const chatDataDb = Datastore.create({ filename: path.join(__dirname, 'data', 'chat_data.db'), autoload: true });
+const chatDataDb = Datastore.create({ filename: path.join(__dirname, 'data', 'chat_data.db'), ...DS_OPTS });
 
 function hashPrompt(str) {
   return crypto.createHash('sha256').update(str).digest('hex');
@@ -1272,5 +1280,10 @@ setTimeout(checkDueReminders, 30000);
 setInterval(checkDueReminders, 6*60*60*1000);
 
 app.get('/api/health', (req,res) => res.json({ status:'ok', version:'9.0.0', emailEnabled:!!resend, aiEnabled:!!process.env.ANTHROPIC_API_KEY, features:['history','scheduling','query','jsonrepair'] }));
-app.get('/{*path}', (req,res) => res.sendFile(path.join(__dirname,'public','index.html')));
+// NOTE: '*' (not '/{*path}') is the correct Express 4 catch-all wildcard syntax.
+// '/{*path}' is Express 5 / path-to-regexp v7+ syntax; on Express 4 it silently
+// registers but never matches a nested path, so a hard refresh on any route other
+// than '/' would 404 instead of loading the SPA.
+app.get('*', (req,res) => res.sendFile(path.join(__dirname,'public','index.html')));
+
 app.listen(PORT, () => console.log(`SARE Analytics v8 running on http://localhost:${PORT}`));
