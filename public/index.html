@@ -676,7 +676,10 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
   </nav>
   <div class="main-content">
     <div class="topbar">
-      <div><div class="page-title" id="page-title">Upload &amp; Analyse</div><div class="page-sub" id="page-sub">Upload your business reports for AI analysis</div></div>
+      <div style="display:flex;align-items:center;gap:12px;min-width:0">
+        <button class="topbar-btn" id="back-btn" style="display:none;padding:7px 10px;flex-shrink:0" onclick="goBackView()" title="Go back">←</button>
+        <div><div class="page-title" id="page-title">Upload &amp; Analyse</div><div class="page-sub" id="page-sub">Upload your business reports for AI analysis</div></div>
+      </div>
       <div class="topbar-right">
         <button class="topbar-btn" onclick="exportAnalysis()" title="Export as PDF">⬇ <span>Export PDF</span></button>
         <button class="topbar-btn" id="recalc-btn" style="display:none" onclick="recalculateCurrentAnalysis()" title="Force a fresh recalculation (bypasses cache)">🔄 Recalculate</button>
@@ -1310,7 +1313,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
           </div>
-          <div style="margin-bottom:10px"><button class="btn-primary" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button></div>
+          <div style="margin-bottom:10px"><button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button></div>
           <div id="tasks-board" style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px"></div>
         </div>
         <div id="tasks-team-panel" style="display:none">
@@ -1458,6 +1461,24 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <div style="font-size:12px;color:var(--gray-600);line-height:1.6">Your submission timeliness and the accuracy/quality scores your reviewers have given you — by report, by week, and by month.</div>
         </div>
         <div id="mykpis-summary" class="metrics-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:14px"></div>
+        <div class="card" style="margin-bottom:14px" id="mykpitrend-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+            <div>
+              <div class="card-title" style="margin-bottom:2px">📈 My KPI trend</div>
+              <div style="font-size:11px;color:var(--gray-500)" id="mykpitrend-sub">On-time rate, task completion and accuracy score across the selected period.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button class="btn-secondary" id="mykpitrend-gran-week" style="width:auto;padding:5px 10px;font-size:11px" onclick="setMyKpiTrendPeriod('week')">Week</button>
+              <button class="btn-secondary" id="mykpitrend-gran-month" style="width:auto;padding:5px 10px;font-size:11px" onclick="setMyKpiTrendPeriod('month')">Month</button>
+              <button class="btn-secondary" id="mykpitrend-gran-custom" style="width:auto;padding:5px 10px;font-size:11px" onclick="setMyKpiTrendPeriod('custom')">Custom range</button>
+              <input type="date" id="mykpitrend-from" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadMyKpiTrend()">
+              <span id="mykpitrend-to-sep" style="display:none;font-size:11px;color:var(--gray-400)">to</span>
+              <input type="date" id="mykpitrend-to" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadMyKpiTrend()">
+            </div>
+          </div>
+          <div id="mykpitrend-empty" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough submissions in this period to chart a trend yet.</div>
+          <div class="chart-wrap" id="mykpitrend-wrap" style="height:220px"><canvas id="chart-mykpi-trend" role="img" aria-label="My KPI trend over time">On-time rate, task completion and accuracy score trend.</canvas></div>
+        </div>
         <div class="card" style="margin-bottom:14px">
           <div class="tab-row">
             <button class="tab-btn active" onclick="switchMyKpisTab(this,'reports')">By report</button>
@@ -1493,6 +1514,11 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
 let TOKEN = localStorage.getItem('sare_token')||'';
 let USER = JSON.parse(localStorage.getItem('sare_user')||'null');
 let currentRole='cfo', uploadedFiles=[], analysisResult=null, charts={}, chartsBuilt=false, progressTimer=null;
+// Whole-app "go back" navigation: a simple stack of the views visited, so the
+// back arrow in the topbar always returns to whatever section was open just
+// before the current one — same idea as a browser's own back button, just
+// scoped to gotoView() rather than the URL.
+let currentViewName = 'dashboard', viewHistory = [];
 let pendingOtpEmail='', otpResendTimer=null;
 
 const API = window.location.origin;
@@ -1763,11 +1789,20 @@ function goToTeamMembers(){
   }
 }
 
-function gotoView(v){
+function gotoView(v, fromBack){
   if (v === 'kpis' && window._canSeeKpis === false) {
     toast('🔒 Assignee KPIs is available to manager-level roles and above');
     v = 'dashboard';
   }
+  // Record where we came from so the back arrow can return to it — unless this
+  // call IS the back arrow (fromBack), in which case the history was already
+  // popped by goBackView() and pushing again would just undo that.
+  if (!fromBack && v !== currentViewName) {
+    viewHistory.push(currentViewName);
+    if (viewHistory.length > 50) viewHistory.shift();
+  }
+  currentViewName = v;
+  updateBackButtonState();
   ensureNavSectionOpen(v);
   const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','workflows','kpis','mykpis','tasks','access'];
   ALL_VIEWS.forEach(id=>{
@@ -1798,6 +1833,19 @@ function gotoView(v){
   if(v==='mykpis')loadMyKpis();
   if(v==='tasks')loadTasksView();
   if(v==='access')loadAccessView();
+}
+
+// Pops the last view off the history stack and returns to it. Hidden/no-op
+// when there's nothing to go back to (e.g. right after login, or once you've
+// backed all the way out).
+function goBackView() {
+  if (viewHistory.length === 0) return;
+  const prev = viewHistory.pop();
+  gotoView(prev, true);
+}
+function updateBackButtonState() {
+  const btn = document.getElementById('back-btn');
+  if (btn) btn.style.display = viewHistory.length > 0 ? 'flex' : 'none';
 }
 
 // ── Files ─────────────────────────────────────────────────────────────────────
@@ -3250,7 +3298,28 @@ function jumpToTaskDate() {
   const todayMonday = mondayOfWeek(new Date());
   taskWeekOffset = Math.round((targetMonday - todayMonday) / (7*86400000));
   document.getElementById('tasks-week-label').textContent = weekLabelForOffset(taskWeekOffset);
+  updateAddTaskButtonState();
   if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
+}
+
+// Historical days are locked for planning — matches the same rule the backend
+// enforces (POST/PUT /api/tasks): a task can only be planned for today or a day
+// still to come, never backdated onto a week that's already fully over. This
+// just disables "+ Add task" (with an explanatory tooltip) so people don't hit
+// the rejection after filling in the form; the backend is the real guard.
+function taskWeekIsLocked(offset) {
+  const monday = mondayOfWeek(dateForWeekOffset(offset));
+  const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6); sunday.setHours(23,59,59,999);
+  return sunday.getTime() < Date.now();
+}
+function updateAddTaskButtonState() {
+  const btn = document.getElementById('add-task-btn');
+  if (!btn) return;
+  const locked = taskWeekIsLocked(taskWeekOffset);
+  btn.disabled = locked;
+  btn.style.opacity = locked ? '0.5' : '1';
+  btn.style.cursor = locked ? 'not-allowed' : 'pointer';
+  btn.title = locked ? "This week is already over — switch to the current week or a later one to plan a task." : '';
 }
 
 // ── Task Planner trend chart (mine + team) ─────────────────────────────────────
@@ -3369,6 +3438,7 @@ function switchTasksTab(tab) {
   });
   document.getElementById('tasks-week-label').textContent = weekLabelForOffset(taskWeekOffset);
   syncTasksJumpDateInput();
+  updateAddTaskButtonState();
   if (tab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
 }
 
@@ -3376,6 +3446,7 @@ function shiftTaskWeek(delta) {
   taskWeekOffset += delta;
   document.getElementById('tasks-week-label').textContent = weekLabelForOffset(taskWeekOffset);
   syncTasksJumpDateInput();
+  updateAddTaskButtonState();
   if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
 }
 
@@ -3450,6 +3521,10 @@ async function deleteTask(id) {
 // not just "sometime this week". Managers additionally get an "Assign to" field
 // to put a task directly on a team member's board.
 async function openAddTask() {
+  if (taskWeekIsLocked(taskWeekOffset)) {
+    toast("⚠ This week is already over — switch to the current week or a later one to plan a task.");
+    return;
+  }
   const canAssign = !!window._canSeeManagerFeatures;
   let teamOptions = '';
   if (canAssign) {
@@ -3462,6 +3537,10 @@ async function openAddTask() {
   const monday = mondayOfWeek(dateForWeekOffset(taskWeekOffset));
   const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
   const today = new Date(); today.setHours(0,0,0,0);
+  // The earliest pickable day is whichever is later: the Monday of the displayed
+  // week, or today — so within the current week, yesterday and earlier aren't
+  // offered at all, matching the server's historical-day lock.
+  const earliestPickable = today > monday ? today : monday;
   const defaultDate = (today >= monday && today <= sunday) ? today : monday;
 
   document.getElementById('modal-title').textContent = 'Add a task';
@@ -3470,7 +3549,8 @@ async function openAddTask() {
   document.getElementById('modal-body').innerHTML = `
     <div class="form-group"><label class="form-label">Title</label><input class="form-input" id="task-title" type="text" placeholder="What needs doing?"></div>
     <div class="form-group"><label class="form-label">Details (optional)</label><input class="form-input" id="task-desc" type="text" placeholder="Any extra context"></div>
-    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date" value="${toDateInputValue(defaultDate)}" min="${toDateInputValue(monday)}" max="${toDateInputValue(sunday)}"></div>
+    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date" value="${toDateInputValue(defaultDate)}" min="${toDateInputValue(earliestPickable)}" max="${toDateInputValue(sunday)}"></div>
+    <div style="font-size:10.5px;color:var(--gray-400);margin:-8px 0 10px">Only today or a day ahead can be planned — days already gone are locked.</div>
     <div class="form-group"><label class="form-label">Status</label><select class="form-select" id="task-status"><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="done">Done</option></select></div>
     ${canAssign ? `<div class="form-group"><label class="form-label">Assign to</label><select class="form-select" id="task-owner"><option value="">Myself</option>${teamOptions}</select></div>` : ''}
   `;
@@ -4872,12 +4952,101 @@ async function loadKpis() {
   }
 }
 
+// ── My own KPI trend chart (every user, own data only) ─────────────────────────
+// Same chart the Assignee KPIs page draws for a manager looking across a team
+// (/api/kpis/trend), just scoped to the signed-in user's own assigneeId — which
+// the backend allows for anyone looking at themselves, manager or not.
+let myKpiTrendPeriod = 'week';
+
+function setMyKpiTrendPeriod(period) {
+  myKpiTrendPeriod = period;
+  ['week','month','custom'].forEach(p => {
+    const btn = document.getElementById(`mykpitrend-gran-${p}`);
+    if (btn) btn.classList.toggle('btn-primary', p === period);
+  });
+  const showCustom = period === 'custom';
+  document.getElementById('mykpitrend-from').style.display = showCustom ? 'inline-block' : 'none';
+  document.getElementById('mykpitrend-to-sep').style.display = showCustom ? 'inline' : 'none';
+  document.getElementById('mykpitrend-to').style.display = showCustom ? 'inline-block' : 'none';
+  loadMyKpiTrend();
+}
+
+function buildMyKpiTrendQuery() {
+  const params = ['assigneeId=' + encodeURIComponent(USER?.id || '')];
+  if (myKpiTrendPeriod === 'week') {
+    params.push('granularity=week');
+    const from = new Date(); from.setDate(from.getDate() - 7*11);
+    params.push('from=' + from.toISOString());
+  } else if (myKpiTrendPeriod === 'month') {
+    params.push('granularity=month');
+    const from = new Date(); from.setMonth(from.getMonth() - 11, 1);
+    params.push('from=' + from.toISOString());
+  } else {
+    const fromInput = document.getElementById('mykpitrend-from')?.value || '';
+    const toInput = document.getElementById('mykpitrend-to')?.value || '';
+    if (fromInput) params.push('from=' + new Date(fromInput + 'T00:00:00').toISOString());
+    if (toInput) params.push('to=' + new Date(toInput + 'T23:59:59.999').toISOString());
+  }
+  return '?' + params.join('&');
+}
+
+async function loadMyKpiTrend() {
+  const wrap = document.getElementById('mykpitrend-wrap');
+  const empty = document.getElementById('mykpitrend-empty');
+  try {
+    const trend = await api('/api/kpis/trend' + buildMyKpiTrendQuery());
+    renderMyKpiTrendChart(trend);
+  } catch(e) {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = e.message; empty.style.display = 'block'; }
+  }
+}
+
+function renderMyKpiTrendChart(trend) {
+  const wrap = document.getElementById('mykpitrend-wrap');
+  const empty = document.getElementById('mykpitrend-empty');
+  const sub = document.getElementById('mykpitrend-sub');
+  const buckets = (trend && trend.buckets) || [];
+  if (typeof Chart === 'undefined') {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Trend chart unavailable — the charting library didn’t load.'; empty.style.display = 'block'; }
+    return;
+  }
+  dc('myKpiTrend');
+  if (buckets.length < 2) {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Not enough submissions or planned tasks in this period to chart a trend yet.'; empty.style.display = 'block'; }
+    return;
+  }
+  if (wrap) wrap.style.display = 'block';
+  if (empty) empty.style.display = 'none';
+  if (sub) sub.textContent = `Your on-time rate, task completion and accuracy score, by ${trend.granularity === 'week' ? 'week' : 'month'}.`;
+  const base = { responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, plugins:{legend:{display:true,labels:{font:{size:11},boxWidth:10}},tooltip:{mode:'index',intersect:false}}, scales:{
+    x:{grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'}},
+    y:{position:'left',min:0,max:100,grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},color:'#9CA3AF',callback:v=>v+'%'},title:{display:true,text:'On-time / completion rate',font:{size:10}}},
+    y1:{position:'right',min:0,max:5,grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'},title:{display:true,text:'Accuracy score',font:{size:10}}}
+  }};
+  charts.myKpiTrend = new Chart(document.getElementById('chart-mykpi-trend'), {
+    type: 'line',
+    data: {
+      labels: buckets.map(b => b.label),
+      datasets: [
+        { label:'On-time rate', data: buckets.map(b => b.onTimeRate), borderColor:'#1B6FE4', backgroundColor:'rgba(27,111,228,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#1B6FE4', fill:true, spanGaps:true, yAxisID:'y' },
+        { label:'Task completion rate', data: buckets.map(b => b.taskCompletionRate), borderColor:'#8B5CF6', backgroundColor:'rgba(139,92,246,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#8B5CF6', fill:false, spanGaps:true, yAxisID:'y' },
+        { label:'Accuracy score', data: buckets.map(b => b.avgScore), borderColor:'#0DAF6A', backgroundColor:'rgba(13,175,106,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#0DAF6A', fill:false, spanGaps:true, yAxisID:'y1' }
+      ]
+    },
+    options: base
+  });
+}
+
 // ── My own KPIs (every user, personal data) ─────────────────────────────────────
 let myKpisData = null, myKpisTab = 'reports';
 
 async function loadMyKpis() {
   document.getElementById('mykpis-empty').style.display = 'none';
   document.getElementById('mykpis-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading your record...</div>';
+  setMyKpiTrendPeriod(myKpiTrendPeriod || 'week');
   try {
     myKpisData = await api('/api/kpis/mine');
     const o = myKpisData.overall;
