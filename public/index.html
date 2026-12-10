@@ -516,6 +516,20 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div class="auth-switch">New to SARE? <a onclick="showPanel('register-panel')">Create an account</a></div>
       </div>
 
+      <div id="otp-panel" style="display:none">
+        <div class="auth-title">Check your email</div>
+        <div class="auth-subtitle">We sent a 6-digit code to <strong id="otp-email-display"></strong></div>
+        <div id="otp-error" class="error-box" style="display:none"></div>
+        <div id="otp-success" class="success-box" style="display:none"></div>
+        <div class="form-group">
+          <label class="form-label">Verification code</label>
+          <input class="form-input" id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" style="letter-spacing:8px;font-size:22px;font-weight:700;text-align:center" onkeydown="if(event.key==='Enter')doVerifyOtp()">
+        </div>
+        <button class="btn-primary" id="otp-btn" onclick="doVerifyOtp()">Verify and sign in</button>
+        <div class="auth-switch">Didn't get it? <a id="otp-resend-link" onclick="doResendOtp()">Resend code</a></div>
+        <div class="auth-switch"><a onclick="cancelOtp()">← Back to sign in</a></div>
+      </div>
+
       <div id="register-panel" style="display:none">
         <div class="auth-title">Create account</div>
         <div class="auth-subtitle">You need an invite code from your SARE admin.</div>
@@ -1349,6 +1363,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
 let TOKEN = localStorage.getItem('sare_token')||'';
 let USER = JSON.parse(localStorage.getItem('sare_user')||'null');
 let currentRole='cfo', uploadedFiles=[], analysisResult=null, charts={}, chartsBuilt=false, progressTimer=null;
+let pendingOtpEmail='', otpResendTimer=null;
 
 const API = window.location.origin;
 const ROLE_LABELS={cfo:'CFO Level · Liquidity & Risk',ceo:'CEO Level · Growth & Strategy',manager:'Manager Level · Operational KPIs',board:'Board Pack · Governance & Risk',auditor:'Auditor Level · Compliance & Controls'};
@@ -1395,12 +1410,87 @@ async function doLogin(){
   btn.disabled=true;btn.textContent='Signing in…';
   try{
     const res=await api('/api/auth/login','POST',{email,password:pass});
-    setSession(res.token,res.user);await showApp();
+    if(res.otpRequired){
+      pendingOtpEmail=res.email||email;
+      document.getElementById('otp-email-display').textContent=pendingOtpEmail;
+      document.getElementById('otp-code').value='';
+      document.getElementById('otp-error').style.display='none';
+      document.getElementById('otp-success').style.display='none';
+      showPanel('otp-panel');
+      startOtpResendCooldown();
+      if(res.emailStatus!=='sent') toast('⚠ Could not confirm the code email was delivered — check your inbox and spam folder, or use Resend.');
+      setTimeout(()=>document.getElementById('otp-code')?.focus(),50);
+    } else {
+      setSession(res.token,res.user);await showApp();
+    }
   }catch(e){
     document.getElementById('login-error').textContent=e.message;
     document.getElementById('login-error').style.display='block';
   }
   btn.disabled=false;btn.textContent='Sign in to SARE';
+}
+
+async function doVerifyOtp(){
+  const otp=document.getElementById('otp-code').value.trim();
+  const btn=document.getElementById('otp-btn');
+  document.getElementById('otp-error').style.display='none';
+  if(!otp){
+    document.getElementById('otp-error').textContent='Enter the 6-digit code from your email';
+    document.getElementById('otp-error').style.display='block';
+    return;
+  }
+  btn.disabled=true;btn.textContent='Verifying…';
+  try{
+    const res=await api('/api/auth/verify-otp','POST',{email:pendingOtpEmail,otp});
+    pendingOtpEmail='';
+    if(otpResendTimer){clearInterval(otpResendTimer);otpResendTimer=null;}
+    setSession(res.token,res.user);await showApp();
+  }catch(e){
+    document.getElementById('otp-error').textContent=e.message;
+    document.getElementById('otp-error').style.display='block';
+  }
+  btn.disabled=false;btn.textContent='Verify and sign in';
+}
+
+async function doResendOtp(){
+  const link=document.getElementById('otp-resend-link');
+  if(link.style.pointerEvents==='none') return;
+  document.getElementById('otp-error').style.display='none';
+  try{
+    const res=await api('/api/auth/resend-otp','POST',{email:pendingOtpEmail});
+    document.getElementById('otp-success').textContent='A new code is on its way.';
+    document.getElementById('otp-success').style.display='block';
+    if(res.emailStatus!=='sent') toast('⚠ Could not confirm the code email was delivered — check your inbox and spam folder.');
+    startOtpResendCooldown();
+  }catch(e){
+    document.getElementById('otp-error').textContent=e.message;
+    document.getElementById('otp-error').style.display='block';
+  }
+}
+
+function startOtpResendCooldown(){
+  const link=document.getElementById('otp-resend-link');
+  if(otpResendTimer) clearInterval(otpResendTimer);
+  let secondsLeft=30;
+  link.style.pointerEvents='none';link.style.opacity='0.5';
+  link.textContent='Resend code ('+secondsLeft+'s)';
+  otpResendTimer=setInterval(()=>{
+    secondsLeft--;
+    if(secondsLeft<=0){
+      clearInterval(otpResendTimer);otpResendTimer=null;
+      link.style.pointerEvents='';link.style.opacity='';
+      link.textContent='Resend code';
+    } else {
+      link.textContent='Resend code ('+secondsLeft+'s)';
+    }
+  },1000);
+}
+
+function cancelOtp(){
+  pendingOtpEmail='';
+  if(otpResendTimer){clearInterval(otpResendTimer);otpResendTimer=null;}
+  document.getElementById('otp-code').value='';
+  showPanel('login-panel');
 }
 
 async function doRegister(){
