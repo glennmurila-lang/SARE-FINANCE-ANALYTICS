@@ -648,6 +648,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <button class="nav-item" onclick="gotoView('mykpis')"><span class="nav-icon">🏅</span>My Ratings & KPIs</button>
           <button class="nav-item" onclick="gotoView('workflows')"><span class="nav-icon">🔄</span>Submissions <span id="review-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-kpis" onclick="gotoView('kpis')"><span class="nav-icon">📊</span>Assignee KPIs</button>
+          <button class="nav-item" onclick="gotoView('tasks')"><span class="nav-icon">🗂️</span>Task Planner</button>
+          <button class="nav-item" id="nav-access" onclick="gotoView('access')" style="display:none"><span class="nav-icon">🔑</span>Access Requests <span id="access-badge" class="nav-badge" style="display:none">!</span></button>
         </div>
       </div>
       <div class="nav-section" id="admin-nav-section" style="display:none">
@@ -1274,6 +1276,57 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div id="myteam-list"></div>
       </div>
 
+      <div id="view-tasks" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <div class="card-title" style="margin:0">🗂️ Task Planner</div>
+              <div id="tasks-tabs" style="display:flex;gap:6px"></div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(-1)">‹ Prev</button>
+              <div id="tasks-week-label" style="font-size:12px;font-weight:700;color:var(--navy);min-width:150px;text-align:center"></div>
+              <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(1)">Next ›</button>
+            </div>
+          </div>
+        </div>
+        <div id="tasks-mine-panel">
+          <div style="margin-bottom:10px"><button class="btn-primary" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button></div>
+          <div id="tasks-board" style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px"></div>
+        </div>
+        <div id="tasks-team-panel" style="display:none">
+          <div id="tasks-team-summary"></div>
+          <div id="tasks-team-detail" style="margin-top:14px"></div>
+        </div>
+      </div>
+
+      <div id="view-access" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-title">🔑 Access Requests</div>
+          <div style="font-size:12px;color:var(--gray-600);line-height:1.6" id="access-sub">Request or approve temporary cross-department access to reports.</div>
+        </div>
+        <div id="access-request-panel" style="display:none">
+          <div class="card" style="margin-bottom:14px">
+            <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:10px">Request access to a department</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+              <div class="form-group" style="margin:0;min-width:180px"><label class="form-label">Department</label><select class="form-select" id="access-req-dept"></select></div>
+              <div class="form-group" style="margin:0;flex:1;min-width:220px"><label class="form-label">Reason</label><input class="form-input" id="access-req-reason" type="text" placeholder="Why do you need this?"></div>
+              <button class="btn-primary" style="width:auto;padding:9px 18px" onclick="submitAccessRequest()">Request access</button>
+            </div>
+          </div>
+          <div class="card">
+            <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:10px">Your requests</div>
+            <div id="access-mine-list"></div>
+          </div>
+        </div>
+        <div id="access-inbox-panel" style="display:none">
+          <div class="card">
+            <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:10px">Pending requests awaiting your decision</div>
+            <div id="access-inbox-list"></div>
+          </div>
+        </div>
+      </div>
+
       <div id="view-workflows" style="display:none">
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -1338,6 +1391,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <div class="section-label" style="margin:0">Filter by:</div>
+            <select id="kpi-assignee-filter" class="form-select" style="width:190px;padding:7px 10px;font-size:12px" onchange="onKpiAssigneeChange()">
+              <option value="">All assignees</option>
+            </select>
             <select id="kpi-month-filter" class="form-select" style="width:170px;padding:7px 10px;font-size:12px" onchange="onKpiMonthChange()">
               <option value="">All time</option>
             </select>
@@ -1412,7 +1468,9 @@ const PAGE_META={dashboard:{title:'Home',sub:'Company-wide performance overview'
     myteam:{title:'My Team',sub:'People in your department'},
     workflows:{title:'Submissions & Insights',sub:'View submitted reports and AI-generated insights'},
     kpis:{title:'Assignee KPIs',sub:'Submission timeliness and reviewer quality scores, by person'},
-    mykpis:{title:'My Ratings & KPIs',sub:'Your submission timeliness and reviewer scores, by report, week and month'}};
+    mykpis:{title:'My Ratings & KPIs',sub:'Your submission timeliness and reviewer scores, by report, week and month'},
+    tasks:{title:'Task Planner',sub:'Plan your week · To Do · In Progress · Done'},
+    access:{title:'Access Requests',sub:'Request or approve temporary cross-department access'}};
 
 // ── API helper ────────────────────────────────────────────────────────────────
 async function api(endpoint, method='GET', body=null) {
@@ -1625,11 +1683,13 @@ async function showApp(){
   const managerAllowedRoles = ['admin','cfo','ceo','executive','manager','department head','senior manager','board member'];
   const userRoleLower = (USER?.role||'').toLowerCase();
   const userAccessLevel = (USER?.accessLevel||'').toLowerCase();
-  const canSeeManagerFeatures = managerAllowedRoles.includes(userRoleLower) || userAccessLevel === 'executive' || userAccessLevel === 'senior';
+  const canSeeManagerFeatures = managerAllowedRoles.includes(userRoleLower) || userAccessLevel === 'executive' || userAccessLevel === 'senior' || userAccessLevel === 'manager';
   window._canSeeManagerFeatures = canSeeManagerFeatures;
   const kpisNav = document.getElementById('nav-kpis');
   if (kpisNav) kpisNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
   window._canSeeKpis = canSeeManagerFeatures;
+  const accessNav = document.getElementById('nav-access');
+  if (accessNav) accessNav.style.display = (USER?.role==='admin' || canSeeManagerFeatures) ? 'flex' : 'none';
 
   gotoView('dashboard');
   setTimeout(async()=>{
@@ -1670,7 +1730,7 @@ function gotoView(v){
     v = 'dashboard';
   }
   ensureNavSectionOpen(v);
-  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','workflows','kpis','mykpis'];
+  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','workflows','kpis','mykpis','tasks','access'];
   ALL_VIEWS.forEach(id=>{
     const el=document.getElementById('view-'+id);
     if(el) el.style.display=(id===v?'block':'none');
@@ -1678,7 +1738,7 @@ function gotoView(v){
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(el=>{
     const t=el.textContent.toLowerCase();
-    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'));
+    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'));
     if(matches) el.classList.add('active');
   });
   const m=PAGE_META[v]||{title:v,sub:''};
@@ -1697,6 +1757,8 @@ function gotoView(v){
   if(v==='workflows')loadWorkflows();
   if(v==='kpis')loadKpis();
   if(v==='mykpis')loadMyKpis();
+  if(v==='tasks')loadTasksView();
+  if(v==='access')loadAccessView();
 }
 
 // ── Files ─────────────────────────────────────────────────────────────────────
@@ -2961,6 +3023,309 @@ function getISOWeekInfo(date) {
   return { year: d.getUTCFullYear(), week, startLabel: fmt(monday), endLabel: fmt(sunday) };
 }
 
+// ── Weekly Task Planner ─────────────────────────────────────────────────────────
+let taskWeekOffset = 0; // 0 = current week, -1 = previous week, +1 = next week, etc.
+let tasksActiveTab = 'mine'; // 'mine' | 'team'
+let tasksTeamDrillUserId = null;
+
+function dateForWeekOffset(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset * 7);
+  return d;
+}
+function weekKeyForOffset(offset) {
+  const { year, week } = getISOWeekInfo(dateForWeekOffset(offset));
+  return `${year}-W${String(week).padStart(2,'0')}`;
+}
+function weekLabelForOffset(offset) {
+  const info = getISOWeekInfo(dateForWeekOffset(offset));
+  return `${info.startLabel} – ${info.endLabel}`;
+}
+
+function loadTasksView() {
+  const canSeeTeam = !!window._canSeeManagerFeatures;
+  document.getElementById('tasks-tabs').innerHTML = canSeeTeam ? `
+    <button class="btn-secondary" id="tasks-tab-mine" style="width:auto;padding:5px 12px;font-size:11px" onclick="switchTasksTab('mine')">My Tasks</button>
+    <button class="btn-secondary" id="tasks-tab-team" style="width:auto;padding:5px 12px;font-size:11px" onclick="switchTasksTab('team')">Team Tasks</button>` : '';
+  switchTasksTab(tasksActiveTab);
+}
+
+function switchTasksTab(tab) {
+  tasksActiveTab = tab;
+  tasksTeamDrillUserId = null;
+  document.getElementById('tasks-mine-panel').style.display = tab === 'mine' ? 'block' : 'none';
+  document.getElementById('tasks-team-panel').style.display = tab === 'team' ? 'block' : 'none';
+  ['mine','team'].forEach(t => {
+    const btn = document.getElementById('tasks-tab-'+t);
+    if (btn) btn.classList.toggle('btn-primary', t===tab);
+  });
+  document.getElementById('tasks-week-label').textContent = weekLabelForOffset(taskWeekOffset);
+  if (tab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
+}
+
+function shiftTaskWeek(delta) {
+  taskWeekOffset += delta;
+  document.getElementById('tasks-week-label').textContent = weekLabelForOffset(taskWeekOffset);
+  if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
+}
+
+const TASK_COLUMNS = [ ['todo','To Do','#6B7280'], ['in_progress','In Progress','#D97706'], ['done','Done','#16A34A'] ];
+
+async function loadMyTasksBoard() {
+  const board = document.getElementById('tasks-board');
+  board.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const weekKey = weekKeyForOffset(taskWeekOffset);
+    const tasks = await api('/api/tasks/mine?week='+encodeURIComponent(weekKey));
+    board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
+      const items = tasks.filter(t => t.status === status);
+      return `
+        <div class="card" style="padding:12px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+            <span style="width:9px;height:9px;border-radius:50%;background:${color}"></span>
+            <div style="font-weight:700;font-size:12px;color:var(--navy);text-transform:uppercase;letter-spacing:0.03em">${label}</div>
+            <div style="font-size:11px;color:var(--gray-400)">${items.length}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${items.length ? items.map(t => taskCardHtml(t, status)).join('') : '<div style="font-size:11px;color:var(--gray-400);padding:10px 0;text-align:center">Nothing here</div>'}
+          </div>
+        </div>`;
+    }).join('');
+  } catch(e) {
+    board.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
+function taskCardHtml(t, status) {
+  const others = TASK_COLUMNS.map(c=>c[0]).filter(s => s !== status);
+  return `
+    <div style="border:1px solid var(--gray-100);border-radius:8px;padding:9px 10px;background:#fff">
+      <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
+      ${t.description ? `<div style="font-size:11.5px;color:var(--gray-600);margin-top:3px;word-break:break-word">${escapeHtml(t.description)}</div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+        <div style="display:flex;gap:4px">
+          ${others.map(s => `<button class="btn-secondary" style="width:auto;padding:3px 7px;font-size:10px" onclick="moveTask('${t.id}','${s}')" title="Move to ${TASK_COLUMNS.find(c=>c[0]===s)[1]}">${s==='todo'?'↺':s==='in_progress'?'▶':'✓'}</button>`).join('')}
+        </div>
+        <button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button>
+      </div>
+    </div>`;
+}
+
+function escapeHtml(s) {
+  return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function moveTask(id, status) {
+  try { await api('/api/tasks/'+id, 'PUT', { status }); loadMyTasksBoard(); }
+  catch(e) { toast('⚠ '+e.message); }
+}
+async function deleteTask(id) {
+  try { await api('/api/tasks/'+id, 'DELETE'); loadMyTasksBoard(); }
+  catch(e) { toast('⚠ '+e.message); }
+}
+
+function openAddTask() {
+  document.getElementById('modal-title').textContent = 'Add a task';
+  document.getElementById('modal-sub').textContent = 'For the week of '+weekLabelForOffset(taskWeekOffset)+'.';
+  document.getElementById('modal-error').style.display = 'none';
+  document.getElementById('modal-body').innerHTML = `
+    <div class="form-group"><label class="form-label">Title</label><input class="form-input" id="task-title" type="text" placeholder="What needs doing?"></div>
+    <div class="form-group"><label class="form-label">Details (optional)</label><input class="form-input" id="task-desc" type="text" placeholder="Any extra context"></div>
+    <div class="form-group"><label class="form-label">Status</label><select class="form-select" id="task-status"><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="done">Done</option></select></div>`;
+  document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddTask()">Add task</button>`;
+  document.getElementById('modal-overlay').style.display = 'flex';
+}
+
+async function submitAddTask() {
+  const title = document.getElementById('task-title').value.trim();
+  const description = document.getElementById('task-desc').value.trim();
+  const status = document.getElementById('task-status').value;
+  if (!title) { document.getElementById('modal-error').textContent = 'Title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
+  try {
+    await api('/api/tasks', 'POST', { title, description, status, weekKey: weekKeyForOffset(taskWeekOffset) });
+    closeModal();
+    loadMyTasksBoard();
+  } catch(e) {
+    document.getElementById('modal-error').textContent = e.message;
+    document.getElementById('modal-error').style.display = 'block';
+  }
+}
+
+async function loadTeamTasksSummary() {
+  const el = document.getElementById('tasks-team-summary');
+  document.getElementById('tasks-team-detail').innerHTML = '';
+  el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const weekKey = weekKeyForOffset(taskWeekOffset);
+    const data = await api('/api/tasks/team?week='+encodeURIComponent(weekKey));
+    if (!data.members || data.members.length === 0) {
+      el.innerHTML = '<div class="empty-state"><span class="empty-icon">🗂️</span><div class="empty-title">No team members yet</div></div>';
+      return;
+    }
+    el.innerHTML = `
+      <div class="card" style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:560px">
+          <thead><tr style="background:var(--navy);color:#fff">
+            <th style="padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase">Name</th>
+            <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">To Do</th>
+            <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">In Progress</th>
+            <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">Done</th>
+            <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">Total</th>
+            <th></th>
+          </tr></thead>
+          <tbody>
+            ${data.members.map((m,i) => `
+              <tr style="background:${i%2?'var(--gray-50)':'#fff'};border-bottom:1px solid var(--gray-100)">
+                <td style="padding:10px 12px;font-weight:600;color:var(--navy)">${escapeHtml(m.name)}</td>
+                <td style="padding:10px 12px;text-align:center">${m.todo}</td>
+                <td style="padding:10px 12px;text-align:center">${m.in_progress}</td>
+                <td style="padding:10px 12px;text-align:center">${m.done}</td>
+                <td style="padding:10px 12px;text-align:center;font-weight:700">${m.total}</td>
+                <td style="padding:10px 12px;text-align:center"><button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:11px" onclick="drillTeamTasks('${m.userId}','${escapeHtml(m.name)}')">View board</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  } catch(e) {
+    el.innerHTML = `<div style="text-align:center;padding:30px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
+async function drillTeamTasks(userId, name) {
+  tasksTeamDrillUserId = userId;
+  const detail = document.getElementById('tasks-team-detail');
+  detail.innerHTML = '<div style="text-align:center;padding:20px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const weekKey = weekKeyForOffset(taskWeekOffset);
+    const data = await api(`/api/tasks/team?week=${encodeURIComponent(weekKey)}&userId=${encodeURIComponent(userId)}`);
+    const tasks = data.tasks || [];
+    detail.innerHTML = `
+      <div class="card">
+        <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:10px">${name}'s board — read-only</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">
+          ${TASK_COLUMNS.map(([status,label,color]) => {
+            const items = tasks.filter(t => t.status === status);
+            return `<div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                <span style="width:9px;height:9px;border-radius:50%;background:${color}"></span>
+                <div style="font-weight:700;font-size:11px;color:var(--navy);text-transform:uppercase">${label}</div>
+                <div style="font-size:11px;color:var(--gray-400)">${items.length}</div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:7px">
+                ${items.length ? items.map(t => `<div style="border:1px solid var(--gray-100);border-radius:8px;padding:8px 9px"><div style="font-weight:600;font-size:12px;color:var(--navy)">${escapeHtml(t.title)}</div>${t.description?`<div style="font-size:11px;color:var(--gray-600);margin-top:2px">${escapeHtml(t.description)}</div>`:''}</div>`).join('') : '<div style="font-size:11px;color:var(--gray-400)">Nothing here</div>'}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  } catch(e) {
+    detail.innerHTML = `<div style="text-align:center;padding:20px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
+// ── Access Requests (admin "back" functionality) ────────────────────────────────
+async function loadAccessView() {
+  const isAdmin = USER?.role === 'admin';
+  const canApprove = !!window._canSeeManagerFeatures && !isAdmin;
+  document.getElementById('access-request-panel').style.display = isAdmin ? 'block' : 'none';
+  document.getElementById('access-inbox-panel').style.display = canApprove ? 'block' : 'none';
+  document.getElementById('access-sub').textContent = isAdmin
+    ? 'Request temporary access to another department’s reports — a manager or executive there will need to approve it.'
+    : 'Approve or deny requests from admins asking to view your department’s reports.';
+  if (isAdmin) {
+    try {
+      const depts = await api('/api/departments');
+      document.getElementById('access-req-dept').innerHTML = depts
+        .filter(d => d.name !== USER?.department)
+        .map(d => `<option value="${d.name}">${d.name}</option>`).join('');
+    } catch {}
+    loadMyAccessRequests();
+  }
+  if (canApprove) loadAccessInbox();
+}
+
+async function submitAccessRequest() {
+  const department = document.getElementById('access-req-dept').value;
+  const reason = document.getElementById('access-req-reason').value.trim();
+  if (!department) { toast('⚠ Choose a department'); return; }
+  try {
+    await api('/api/access-requests', 'POST', { department, reason });
+    document.getElementById('access-req-reason').value = '';
+    toast('✅ Request sent to '+department+'’s approvers');
+    loadMyAccessRequests();
+  } catch(e) { toast('⚠ '+e.message); }
+}
+
+function accessStatusBadge(status) {
+  const map = { pending:['#D97706','Pending'], approved:['#16A34A','Approved'], denied:['#DC2626','Denied'], revoked:['#6B7280','Revoked'] };
+  const [color,label] = map[status] || ['#6B7280',status];
+  return `<span style="color:${color};font-weight:700;font-size:11px">● ${label}</span>`;
+}
+
+async function loadMyAccessRequests() {
+  const el = document.getElementById('access-mine-list');
+  el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const mine = await api('/api/access-requests/mine');
+    if (!mine.length) { el.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">No requests yet.</div>'; return; }
+    el.innerHTML = mine.map(r => `
+      <div style="border-bottom:1px solid var(--gray-100);padding:10px 0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <div style="font-weight:600;font-size:12.5px;color:var(--navy)">${escapeHtml(r.department)}</div>
+          ${r.reason ? `<div style="font-size:11.5px;color:var(--gray-600)">${escapeHtml(r.reason)}</div>` : ''}
+          ${r.status==='approved' && r.expiresAt ? `<div style="font-size:11px;color:var(--gray-400)">Expires ${new Date(r.expiresAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</div>` : ''}
+          ${r.note ? `<div style="font-size:11px;color:var(--gray-400)">Note: ${escapeHtml(r.note)}</div>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          ${accessStatusBadge(r.status)}
+          ${r.status==='approved' ? `<button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:11px" onclick="revokeAccessRequest('${r.id}')">Give up early</button>` : ''}
+        </div>
+      </div>`).join('');
+  } catch(e) {
+    el.innerHTML = `<div style="color:var(--red);font-size:12px">${e.message}</div>`;
+  }
+}
+
+async function loadAccessInbox() {
+  const el = document.getElementById('access-inbox-list');
+  el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const pending = await api('/api/access-requests/inbox');
+    const badge = document.getElementById('access-badge');
+    if (pending.length && badge) { badge.style.display = 'flex'; badge.textContent = pending.length; }
+    if (!pending.length) { el.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">Nothing pending.</div>'; return; }
+    el.innerHTML = pending.map(r => `
+      <div style="border-bottom:1px solid var(--gray-100);padding:10px 0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <div style="font-weight:600;font-size:12.5px;color:var(--navy)">${escapeHtml(r.requestedByName)} → ${escapeHtml(r.department)}</div>
+          ${r.reason ? `<div style="font-size:11.5px;color:var(--gray-600)">${escapeHtml(r.reason)}</div>` : ''}
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn-secondary" style="width:auto;padding:5px 12px;font-size:11px" onclick="decideAccessRequest('${r.id}','denied')">Deny</button>
+          <button class="btn-primary" style="width:auto;padding:5px 12px;font-size:11px" onclick="decideAccessRequest('${r.id}','approved')">Approve</button>
+        </div>
+      </div>`).join('');
+  } catch(e) {
+    el.innerHTML = `<div style="color:var(--red);font-size:12px">${e.message}</div>`;
+  }
+}
+
+async function decideAccessRequest(id, decision) {
+  try {
+    await api('/api/access-requests/'+id+'/decide', 'POST', { decision });
+    toast(decision==='approved' ? '✅ Access approved' : 'Request denied');
+    loadAccessInbox();
+  } catch(e) { toast('⚠ '+e.message); }
+}
+
+async function revokeAccessRequest(id) {
+  try {
+    await api('/api/access-requests/'+id+'/revoke', 'POST');
+    toast('Access given up');
+    loadMyAccessRequests();
+  } catch(e) { toast('⚠ '+e.message); }
+}
+
 function toggleWeek(key) {
   const content = document.getElementById('week-content-' + key);
   const toggle = document.getElementById('week-toggle-' + key);
@@ -3948,6 +4313,25 @@ function populateKpiMonthOptions() {
   }
   sel.innerHTML = opts.join('');
 }
+// Populated once, from the full (all-time, no filters) list of assignees, so the
+// dropdown doesn't lose or reshuffle entries every time the date range changes.
+async function populateKpiAssigneeOptions() {
+  const sel = document.getElementById('kpi-assignee-filter');
+  if (!sel || sel.dataset.loaded === '1') return;
+  try {
+    const rows = await api('/api/kpis/assignees');
+    const current = sel.value;
+    const sorted = rows.slice().sort((a,b) => (a.name||'').localeCompare(b.name||''));
+    sel.innerHTML = '<option value="">All assignees</option>' + sorted.map(r =>
+      `<option value="${r.assigneeId}">${r.name}${r.department ? ' · '+r.department : ''}</option>`
+    ).join('');
+    sel.value = current;
+    sel.dataset.loaded = '1';
+  } catch {}
+}
+function onKpiAssigneeChange() {
+  loadKpis();
+}
 function onKpiMonthChange() {
   document.getElementById('kpi-from').value = '';
   document.getElementById('kpi-to').value = '';
@@ -3961,12 +4345,14 @@ function resetKpiFilters() {
   document.getElementById('kpi-month-filter').value = '';
   document.getElementById('kpi-from').value = '';
   document.getElementById('kpi-to').value = '';
+  document.getElementById('kpi-assignee-filter').value = '';
   loadKpis();
 }
 function buildKpiDateQuery() {
   const month = document.getElementById('kpi-month-filter')?.value || '';
   const fromInput = document.getElementById('kpi-from')?.value || '';
   const toInput = document.getElementById('kpi-to')?.value || '';
+  const assigneeId = document.getElementById('kpi-assignee-filter')?.value || '';
   const params = [];
   if (month) {
     const [y,m] = month.split('-').map(Number);
@@ -3976,6 +4362,7 @@ function buildKpiDateQuery() {
     if (fromInput) params.push('from=' + new Date(fromInput + 'T00:00:00').toISOString());
     if (toInput) params.push('to=' + new Date(toInput + 'T23:59:59.999').toISOString());
   }
+  if (assigneeId) params.push('assigneeId=' + encodeURIComponent(assigneeId));
   return params.length ? '?' + params.join('&') : '';
 }
 // Line chart of on-time rate (%) and accuracy score (0-5) across the selected period,
@@ -4003,7 +4390,9 @@ function renderKpiTrendChart(trend) {
   }
   if (wrap) wrap.style.display = 'block';
   if (empty) empty.style.display = 'none';
-  if (sub) sub.textContent = `On-time rate and accuracy score, by ${trend.granularity === 'week' ? 'week' : 'month'}.`;
+  const assigneeSel = document.getElementById('kpi-assignee-filter');
+  const assigneeLabel = assigneeSel && assigneeSel.value ? assigneeSel.options[assigneeSel.selectedIndex].text : null;
+  if (sub) sub.textContent = `On-time rate and accuracy score, by ${trend.granularity === 'week' ? 'week' : 'month'}${assigneeLabel ? ' — ' + assigneeLabel : ' · all assignees'}.`;
   const base = { responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, plugins:{legend:{display:true,labels:{font:{size:11},boxWidth:10}},tooltip:{mode:'index',intersect:false}}, scales:{
     x:{grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'}},
     y:{position:'left',min:0,max:100,grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},color:'#9CA3AF',callback:v=>v+'%'},title:{display:true,text:'On-time rate',font:{size:10}}},
@@ -4024,6 +4413,7 @@ function renderKpiTrendChart(trend) {
 
 async function loadKpis() {
   populateKpiMonthOptions();
+  populateKpiAssigneeOptions();
   document.getElementById('kpis-empty').style.display = 'none';
   document.getElementById('kpis-list').innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading KPIs...</div>';
   try {
@@ -5256,8 +5646,11 @@ async function loadDashboard() {
     // admins only. A manager only ever manages their own department, so seeing every
     // other department's headcount and submission volume here would be a data leak.
     const deptWrap = document.getElementById('dept-activity-wrap');
-    const isExecOrAdminForDeptActivity = USER?.role === 'admin' || USER?.accessLevel === 'executive';
-    if (!isExecOrAdminForDeptActivity) {
+    // Only a genuine (non-admin) executive gets org-wide department activity now —
+    // admin accounts are department-scoped like everyone else unless they hold an
+    // approved access grant (handled server-side by /api/team/count's own scoping).
+    const isRealExecForDeptActivity = USER?.accessLevel === 'executive' && USER?.role !== 'admin';
+    if (!isRealExecForDeptActivity) {
       if (deptWrap) deptWrap.style.display = 'none';
       const grid = document.getElementById('dash-grid-dept-reports');
       if (grid) grid.style.gridTemplateColumns = '1fr';
