@@ -389,11 +389,33 @@ app.use(express.json({ limit:'50mb' }));
 app.use(express.static(path.join(__dirname,'public')));
 app.use('/api/', rateLimit({ windowMs:15*60*1000, max:300 }));
 
-function auth(req, res, next) {
+// A token only proves WHO is asking (its id, fixed at login) — every other claim
+// it carries (department, role, accessLevel) used to be trusted as-is for the
+// token's whole 7-day life. Since every permission and department-visibility
+// check in this app reads req.user, that meant a person who got moved to a new
+// department, promoted/demoted, or deactivated by an admin kept acting under
+// their OLD department/role until they happened to log out and back in — e.g. a
+// manager moved from Sales to Finance would keep seeing Sales' "team" as their
+// own for up to a week. Re-reading the live user record on every request means a
+// change an admin makes takes effect on that person's very next click, not on
+// their next login.
+async function auth(req, res, next) {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error:'No token' });
-  try { req.user = jwt.verify(token, JWT_SECRET); next(); }
-  catch { res.status(401).json({ error:'Invalid or expired token' }); }
+  let decoded;
+  try { decoded = jwt.verify(token, JWT_SECRET); }
+  catch { return res.status(401).json({ error:'Invalid or expired token' }); }
+  try {
+    const liveUser = await db.findOne({ _id: decoded.id }, { password: 0 });
+    if (!liveUser) return res.status(401).json({ error:'Account no longer exists — please sign in again' });
+    if (liveUser.active === false) return res.status(401).json({ error:'This account has been disabled — please contact your admin' });
+    req.user = {
+      id: liveUser._id, email: liveUser.email, name: liveUser.name,
+      role: liveUser.role, department: liveUser.department, accessLevel: liveUser.accessLevel,
+      org: liveUser.org
+    };
+    next();
+  } catch(e) { res.status(500).json({ error: e.message }); }
 }
 function adminOnly(req, res, next) {
   if (req.user.role !== 'admin') return res.status(403).json({ error:'Admin access required' });
@@ -632,6 +654,24 @@ app.post('/api/auth/register', async (req,res) => {
 });
 
 app.get('/api/auth/me', auth, (req,res) => res.json(req.user));
+
+// The full "who am I" record for the My Profile page — req.user (from auth
+// middleware) only carries the fields baked into every permission check; this
+// adds the few extra, display-only fields (when the account was created, last
+// login, on-leave status) a person would want to see about their own account,
+// without needing admin access to look themselves up.
+app.get('/api/users/me', auth, async (req,res) => {
+  try {
+    const user = await db.findOne({ _id: req.user.id }, { password: 0 });
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+    res.json({
+      id: user._id, name: user.name, email: user.email, role: user.role,
+      department: user.department, accessLevel: user.accessLevel, org: user.org,
+      active: user.active !== false, onLeave: !!user.onLeave,
+      createdAt: user.createdAt, lastLogin: user.lastLogin
+    });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
 
 app.post('/api/auth/change-password', auth, async (req,res) => {
   try {
