@@ -644,6 +644,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div class="nav-section-items" id="nav-sec-workflows">
           <button class="nav-item" onclick="gotoView('schedules')"><span class="nav-icon">📅</span>Report Schedules</button>
           <button class="nav-item" onclick="gotoView('myreports')"><span class="nav-icon">📤</span>My Reports <span id="pending-badge" class="nav-badge" style="display:none">!</span></button>
+          <button class="nav-item" onclick="gotoView('myteam')"><span class="nav-icon">👥</span>My Team</button>
           <button class="nav-item" onclick="gotoView('mykpis')"><span class="nav-icon">🏅</span>My Ratings & KPIs</button>
           <button class="nav-item" onclick="gotoView('workflows')"><span class="nav-icon">🔄</span>Submissions <span id="review-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-kpis" onclick="gotoView('kpis')"><span class="nav-icon">📊</span>Assignee KPIs</button>
@@ -693,7 +694,6 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             </div>
             <div style="display:flex;gap:8px">
               <button class="topbar-btn" style="background:rgba(255,255,255,0.15);border-color:rgba(255,255,255,0.2);color:#fff" onclick="gotoView('upload')">+ New Analysis</button>
-              <button class="topbar-btn" style="background:rgba(255,255,255,0.15);border-color:rgba(255,255,255,0.2);color:#fff" onclick="gotoView('schedules')">📅 Schedules</button>
             </div>
           </div>
           <div class="dash-hero-stats" id="dash-hero-stats">
@@ -1265,6 +1265,15 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div id="myreports-list"></div>
       </div>
 
+      <div id="view-myteam" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-title">👥 My team</div>
+          <div style="font-size:12px;color:var(--gray-600);line-height:1.6" id="myteam-sub">People in your department.</div>
+        </div>
+        <div id="myteam-empty" class="empty-state" style="display:none"><span class="empty-icon">👥</span><div class="empty-title">No team members yet</div><div class="empty-state-body">Once people are added, they'll show up here.</div></div>
+        <div id="myteam-list"></div>
+      </div>
+
       <div id="view-workflows" style="display:none">
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -1339,6 +1348,12 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <button class="topbar-btn" onclick="resetKpiFilters()" style="margin-left:auto">✕ Clear</button>
           </div>
         </div>
+        <div class="card" style="margin-bottom:14px" id="kpi-trend-card">
+          <div class="card-title" style="margin-bottom:2px">📈 Trend over time</div>
+          <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px" id="kpi-trend-sub">On-time rate and accuracy score across the selected period.</div>
+          <div id="kpi-trend-empty" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough submissions in this period to chart a trend yet.</div>
+          <div class="chart-wrap" id="kpi-trend-wrap" style="height:220px"><canvas id="chart-kpi-trend" role="img" aria-label="KPI trend over time">On-time rate and accuracy score trend.</canvas></div>
+        </div>
         <div id="kpis-empty" class="empty-state"><span class="empty-icon">📊</span><div class="empty-title">No submissions yet</div><div class="empty-state-body">KPIs will appear here once people start submitting reports.</div></div>
         <div id="kpis-list"></div>
       </div>
@@ -1394,6 +1409,7 @@ const PAGE_META={dashboard:{title:'Home',sub:'Company-wide performance overview'
     query:{title:'AI Query Engine',sub:'Challenge insights · Build structured reports · Visualize data'},
     schedules:{title:'Report Schedules',sub:'Create and manage recurring report requests'},
     myreports:{title:'My Reports',sub:'Reports assigned to you for submission'},
+    myteam:{title:'My Team',sub:'People in your department'},
     workflows:{title:'Submissions & Insights',sub:'View submitted reports and AI-generated insights'},
     kpis:{title:'Assignee KPIs',sub:'Submission timeliness and reviewer quality scores, by person'},
     mykpis:{title:'My Ratings & KPIs',sub:'Your submission timeliness and reviewer scores, by report, week and month'}};
@@ -1639,10 +1655,12 @@ async function showApp(){
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 function goToTeamMembers(){
+  // Admins keep the full user-management screen; everyone else gets a read-only view
+  // of their own department (or, for executives, everyone) via "My Team".
   if (USER?.role === 'admin') {
     gotoView('admin');
   } else {
-    toast('👥 Only admins manage the full team list — ask your admin if you need to see it');
+    gotoView('myteam');
   }
 }
 
@@ -1652,7 +1670,7 @@ function gotoView(v){
     v = 'dashboard';
   }
   ensureNavSectionOpen(v);
-  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','workflows','kpis','mykpis'];
+  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','workflows','kpis','mykpis'];
   ALL_VIEWS.forEach(id=>{
     const el=document.getElementById('view-'+id);
     if(el) el.style.display=(id===v?'block':'none');
@@ -1675,6 +1693,7 @@ function gotoView(v){
   if(v==='chat')loadChatView();
   if(v==='schedules')loadSchedules();
   if(v==='myreports')loadMyReports();
+  if(v==='myteam')loadMyTeam();
   if(v==='workflows')loadWorkflows();
   if(v==='kpis')loadKpis();
   if(v==='mykpis')loadMyKpis();
@@ -3519,6 +3538,55 @@ function setScheduleView(mode) {
 }
 
 
+// ── My Team — read-only roster, scoped exactly like /api/dept/members: a manager
+// sees their own department, an executive/admin sees everyone. ─────────────────
+async function loadMyTeam() {
+  const isExecOrAdmin = USER?.role === 'admin' || USER?.accessLevel === 'executive';
+  const sub = document.getElementById('myteam-sub');
+  if (sub) sub.textContent = isExecOrAdmin ? 'Everyone across the organisation.' : `People in your department (${USER?.department || '—'}).`;
+  document.getElementById('myteam-list').innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading team...</div>';
+  document.getElementById('myteam-empty').style.display = 'none';
+  try {
+    const members = (await api('/api/dept/members')).sort((a,b) => (a.name||'').localeCompare(b.name||''));
+    if (!members || members.length === 0) {
+      document.getElementById('myteam-empty').style.display = 'block';
+      document.getElementById('myteam-list').innerHTML = '';
+      return;
+    }
+    const levelLabel = u => u.accessLevel ? u.accessLevel.charAt(0).toUpperCase()+u.accessLevel.slice(1) : (u.role || '—');
+    const lastLoginLabel = u => u.lastLogin ? new Date(u.lastLogin).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : 'Never';
+    document.getElementById('myteam-list').innerHTML = `
+      <div class="card" style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:680px">
+          <thead>
+            <tr style="background:var(--navy);color:#fff">
+              <th style="padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:0.04em">Name</th>
+              <th style="padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase">Email</th>
+              ${isExecOrAdmin ? '<th style="padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase">Department</th>' : ''}
+              <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">Level</th>
+              <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">Status</th>
+              <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase">Last login</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${members.map((u,i) => `
+              <tr style="background:${i%2?'var(--gray-50)':'#fff'};border-bottom:1px solid var(--gray-100)">
+                <td style="padding:10px 12px;font-weight:600;color:var(--navy)">${u.name}${(u._id||u.id)===USER?.id?' <span style="color:var(--gray-400);font-weight:400">(you)</span>':''}</td>
+                <td style="padding:10px 12px;color:var(--gray-600)">${u.email}</td>
+                ${isExecOrAdmin ? `<td style="padding:10px 12px;color:var(--gray-600)">${u.department||'—'}</td>` : ''}
+                <td style="padding:10px 12px;text-align:center">${levelLabel(u)}</td>
+                <td style="padding:10px 12px;text-align:center">${u.active===false ? '<span style="color:var(--red)">● Disabled</span>' : '<span style="color:var(--green)">● Active</span>'}${u.onLeave?'<br><span style="font-size:10px;font-weight:700;color:#D97706">🌴 On leave</span>':''}</td>
+                <td style="padding:10px 12px;text-align:center;color:var(--gray-600)">${lastLoginLabel(u)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div style="font-size:11px;color:var(--gray-400);margin-top:8px">${isExecOrAdmin ? 'To add, edit or deactivate someone, use Administration.' : 'This is a read-only view — ask your admin for changes to anyone’s account.'}</div>`;
+  } catch(e) {
+    document.getElementById('myteam-list').innerHTML = `<div style="text-align:center;padding:40px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
 async function loadMyReports() {
   document.getElementById('myreports-empty').style.display='none';
   document.getElementById('myreports-list').innerHTML='<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading your reports...</div>';
@@ -3910,13 +3978,61 @@ function buildKpiDateQuery() {
   }
   return params.length ? '?' + params.join('&') : '';
 }
+// Line chart of on-time rate (%) and accuracy score (0-5) across the selected period,
+// one point per week (short windows) or month (longer ones) — whatever /api/kpis/trend
+// picked, so the manager can see whether the team is actually improving over time
+// instead of just one all-up number for the whole window.
+function renderKpiTrendChart(trend) {
+  const wrap = document.getElementById('kpi-trend-wrap');
+  const empty = document.getElementById('kpi-trend-empty');
+  const sub = document.getElementById('kpi-trend-sub');
+  const buckets = (trend && trend.buckets) || [];
+  // Chart.js loads from a CDN — if that's blocked (corporate proxy, ad-blocker, offline),
+  // degrade to a message instead of throwing, so the rest of the KPI page (the table)
+  // still renders fine regardless of what happens here.
+  if (typeof Chart === 'undefined') {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Trend chart unavailable — the charting library didn’t load.'; empty.style.display = 'block'; }
+    return;
+  }
+  dc('kpiTrend');
+  if (buckets.length < 2) {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Not enough submissions in this period to chart a trend yet.'; empty.style.display = 'block'; }
+    return;
+  }
+  if (wrap) wrap.style.display = 'block';
+  if (empty) empty.style.display = 'none';
+  if (sub) sub.textContent = `On-time rate and accuracy score, by ${trend.granularity === 'week' ? 'week' : 'month'}.`;
+  const base = { responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, plugins:{legend:{display:true,labels:{font:{size:11},boxWidth:10}},tooltip:{mode:'index',intersect:false}}, scales:{
+    x:{grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'}},
+    y:{position:'left',min:0,max:100,grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},color:'#9CA3AF',callback:v=>v+'%'},title:{display:true,text:'On-time rate',font:{size:10}}},
+    y1:{position:'right',min:0,max:5,grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'},title:{display:true,text:'Accuracy score',font:{size:10}}}
+  }};
+  charts.kpiTrend = new Chart(document.getElementById('chart-kpi-trend'), {
+    type: 'line',
+    data: {
+      labels: buckets.map(b => b.label),
+      datasets: [
+        { label:'On-time rate', data: buckets.map(b => b.onTimeRate), borderColor:'#1B6FE4', backgroundColor:'rgba(27,111,228,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#1B6FE4', fill:true, spanGaps:true, yAxisID:'y' },
+        { label:'Accuracy score', data: buckets.map(b => b.avgScore), borderColor:'#0DAF6A', backgroundColor:'rgba(13,175,106,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#0DAF6A', fill:false, spanGaps:true, yAxisID:'y1' }
+      ]
+    },
+    options: base
+  });
+}
+
 async function loadKpis() {
   populateKpiMonthOptions();
   document.getElementById('kpis-empty').style.display = 'none';
   document.getElementById('kpis-list').innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading KPIs...</div>';
   try {
     const kpiQuery = buildKpiDateQuery();
-    const rows = await api('/api/kpis/assignees' + kpiQuery);
+    const [rows, trend] = await Promise.all([
+      api('/api/kpis/assignees' + kpiQuery),
+      api('/api/kpis/trend' + kpiQuery).catch(() => ({ granularity:'month', buckets:[] }))
+    ]);
+    try { renderKpiTrendChart(trend); } catch(chartErr) { console.error('KPI trend chart error:', chartErr.message); }
     if (!rows || rows.length === 0) {
       document.getElementById('kpis-empty').querySelector('.empty-title').textContent = kpiQuery ? 'No submissions in this period' : 'No submissions yet';
       document.getElementById('kpis-empty').querySelector('.empty-state-body').textContent = kpiQuery ? 'Try a wider date range, or clear the filter above.' : 'KPIs will appear here once people start submitting reports.';
