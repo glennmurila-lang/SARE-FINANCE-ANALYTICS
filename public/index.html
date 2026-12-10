@@ -2885,6 +2885,27 @@ async function loadHistory() {
   }
 }
 
+// ── Working-days helper ────────────────────────────────────────────────────────
+// SARE works Monday–Saturday; Sunday is never counted toward "days left" or "days
+// overdue" so a weekend doesn't make someone look less efficient than they are.
+// Counts whole calendar days between two dates, skipping any Sunday in between.
+// Returns a signed number: positive when `to` is after `from`, negative otherwise.
+function workingDaysBetween(from, to) {
+  const a = new Date(from); a.setHours(0,0,0,0);
+  const b = new Date(to); b.setHours(0,0,0,0);
+  if (a.getTime() === b.getTime()) return 0;
+  const sign = b > a ? 1 : -1;
+  const start = sign === 1 ? a : b;
+  const end = sign === 1 ? b : a;
+  let count = 0;
+  const cur = new Date(start);
+  while (cur < end) {
+    cur.setDate(cur.getDate() + 1);
+    if (cur.getDay() !== 0) count++; // 0 = Sunday, never counted
+  }
+  return count * sign;
+}
+
 // ── ISO week helper ────────────────────────────────────────────────────────────
 function getISOWeekInfo(date) {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -3372,7 +3393,7 @@ async function loadSchedules() {
     if (ownerFilter) filtered = filtered.filter(s => s.ownerName === ownerFilter);
     if (statusFilter) {
       filtered = filtered.filter(s => {
-        const daysLeft = Math.ceil((new Date(s.nextDue) - now) / (1000*60*60*24));
+        const daysLeft = workingDaysBetween(now, new Date(s.nextDue));
         if (statusFilter === 'overdue') return daysLeft < 0;
         if (statusFilter === 'soon') return daysLeft >= 0 && daysLeft <= 3;
         if (statusFilter === 'ok') return daysLeft > 3;
@@ -3392,7 +3413,7 @@ async function loadSchedules() {
 
     function renderScheduleCard(s) {
       const due = new Date(s.nextDue);
-      const daysLeft = Math.ceil((due - now) / (1000*60*60*24));
+      const daysLeft = workingDaysBetween(now, due);
       const isOverdue = daysLeft < 0;
       const isDueSoon = daysLeft >= 0 && daysLeft <= 3;
       const statusClass = isOverdue ? 'overdue' : isDueSoon ? 'due-soon' : 'ok';
@@ -3502,7 +3523,7 @@ async function loadMyReports() {
       </div>
       ${pending.map(s => {
         const due = new Date(s.nextDue);
-        const daysLeft = Math.ceil((due - new Date()) / (1000*60*60*24));
+        const daysLeft = workingDaysBetween(new Date(), due);
         return `<div class="myreport-card">
           <div class="myreport-title">${s.title}</div>
           ${s.covering ? `<div style="display:inline-block;font-size:10px;font-weight:700;color:#92400E;background:#FEF3C7;border:1px solid #FDE68A;border-radius:10px;padding:2px 8px;margin-bottom:6px">🌴 Covering for ${s.ownerName} (on leave) — counts toward your KPIs</div>` : ''}
@@ -5012,7 +5033,7 @@ async function loadDashboard() {
     // Alerts
     const alerts = [];
     if (overdue > 0) alerts.push({ type:'red', icon:'🔴', text:`${overdue} report${overdue>1?'s are':' is'} overdue — send reminders from Report Schedules`, action:"gotoView('schedules')" });
-    const dueSoon = schedules.filter(s => { const d=Math.ceil((new Date(s.nextDue)-now2)/(1000*60*60*24)); return d>=0&&d<=3; }).length;
+    const dueSoon = schedules.filter(s => { const d=workingDaysBetween(now2, new Date(s.nextDue)); return d>=0&&d<=3; }).length;
     if (dueSoon > 0) alerts.push({ type:'amber', icon:'⚠️', text:`${dueSoon} report${dueSoon>1?'s are':' is'} due within 3 days`, action:"gotoView('schedules')" });
     if (history.length === 0) alerts.push({ type:'green', icon:'💡', text:'Welcome to SARE! Upload your first report to start generating business intelligence.', action:"gotoView('upload')" });
     document.getElementById('dash-alerts').innerHTML = alerts.map(a=>`
@@ -5079,7 +5100,7 @@ async function loadDashboard() {
     // Report status
     const statusItems = schedules.slice(0,6).map(s => {
       const due = new Date(s.nextDue);
-      const days = Math.ceil((due - now2)/(1000*60*60*24));
+      const days = workingDaysBetween(now2, due);
       const isOverdue = days < 0;
       const isDueSoon = days >= 0 && days <= 3;
       const color = isOverdue ? 'var(--red)' : isDueSoon ? 'var(--amber)' : 'var(--green)';
