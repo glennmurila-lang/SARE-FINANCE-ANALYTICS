@@ -41,6 +41,7 @@ const schedulesDb = Datastore.create({ filename: path.join(__dirname, 'data', 's
 const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'submissions.db'),...DS_OPTS });
 const accessRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'access_requests.db'), ...DS_OPTS });
 const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks.db'), ...DS_OPTS });
+const deletionRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletion_requests.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
 function parseAIJson(text) {
@@ -238,6 +239,16 @@ function otpEmail(name, code) {
     <div class="notice">🔒 If you didn't try to sign in, you can safely ignore this email — your account is still secure.</div>`);
 }
 
+function passwordResetCodeEmail(name, code) {
+  return emailBase(`
+    <div class="greeting">Reset your password 🔑</div>
+    <p class="text">Hi ${name}, use the code below to set a new password. It expires in 15 minutes.</p>
+    <div class="cred-box" style="text-align:center">
+      <div style="font-size:34px;font-weight:800;letter-spacing:10px;color:#0B1929;padding:6px 0 2px">${code}</div>
+    </div>
+    <div class="notice">🔒 If you didn't request this, you can safely ignore this email — your password won't change unless this code is used.</div>`);
+}
+
 function accountStatusEmail(name, active) {
   return emailBase(`
     <div class="greeting">Account ${active ? 'activated' : 'disabled'} — ${name}</div>
@@ -357,6 +368,17 @@ async function seed() {
     for (const r of roles) await rolesDb.insert({ ...r, createdAt:new Date() });
     console.log('Roles seeded');
   }
+  // One-time repair for accounts created before normalizeRole() existed: anyone
+  // whose role is "Admin" (capitalized, as the Roles page spells it) rather than
+  // the literal lowercase 'admin' every admin/executive check compares against —
+  // see normalizeRole's comment for what that silently breaks.
+  const miscased = await db.find({ role: { $regex: /^admin$/i } });
+  for (const u of miscased) {
+    if (u.role !== 'admin') {
+      await db.update({ _id: u._id }, { $set: { role: 'admin' } });
+      console.log(`Repaired miscased admin role for ${u.email}`);
+    }
+  }
 }
 seed();
 
@@ -376,6 +398,22 @@ function auth(req, res, next) {
 function adminOnly(req, res, next) {
   if (req.user.role !== 'admin') return res.status(403).json({ error:'Admin access required' });
   next();
+}
+// The "role" field doubles as a free-text job title (whatever the Roles admin
+// page defines — "Manager", "CFO", "Senior Analyst"...) AND, for exactly one
+// value, a literal system flag: every adminOnly()/isRealExec() check compares it
+// against the lowercase string 'admin'. If someone picks the "Admin" role from
+// the dropdown (capitalized, as seeded), that string would never match, so they
+// malfunction two ways at once — adminOnly() blocks them from the admin pages
+// they were just given that role for, while isRealExec() reads their role as
+// "not actually admin" and (combined with accessLevel 'executive') quietly
+// grants them full, ungated, org-wide visibility — bypassing the whole
+// department-scoping model entirely. Normalizing here, at the one place a
+// user's role is ever written, means it never happens, without touching any of
+// the many places that compare role to 'admin'.
+function normalizeRole(role) {
+  if (!role) return role;
+  return String(role).trim().toLowerCase() === 'admin' ? 'admin' : role;
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -411,16 +449,34 @@ function signUserToken(user) {
 function isRealExec(user) {
   return user.accessLevel === 'executive' && user.role !== 'admin';
 }
+function escapeRegex(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+// The Roles admin page lets an admin mark a role "👁 All depts" (canSeeAllDepts)
+// — e.g. CEO, CFO, Board Member, Auditor are seeded that way — and shows it as
+// a real, functioning permission. It used to be purely decorative: nothing in
+// the backend ever read it, so a role promising org-wide visibility silently
+// granted only the requester's own department. This is now the single place
+// that flag takes effect. Admin accounts are deliberately excluded even though
+// the seeded "Admin" role has canSeeAllDepts:true — an admin's visibility
+// still has to come from an explicit, time-boxed access grant (see
+// getGrantedDepartments), same as before; canSeeAllDepts only ever broadens a
+// *non-admin* role's reach.
+async function hasOrgWideVisibility(user) {
+  if (isRealExec(user)) return true;
+  if (user.role === 'admin') return false;
+  const roleDoc = await rolesDb.findOne({ name: { $regex: new RegExp(`^${escapeRegex(user.role || '')}$`, 'i') } });
+  return !!(roleDoc && roleDoc.canSeeAllDepts === true);
+}
 async function getGrantedDepartments(user) {
   if (user.role !== 'admin') return [];
   const now = new Date();
   const grants = await accessRequestsDb.find({ requestedBy: user.id, status: 'approved', expiresAt: { $gt: now } });
   return grants.map(g => g.department);
 }
-// Returns null to mean "no restriction, sees every department" (real executives),
-// or an array of the specific department names this user may see.
+// Returns null to mean "no restriction, sees every department" (real executives
+// and any non-admin role marked "All depts"), or an array of the specific
+// department names this user may see.
 async function getVisibleDepartments(user) {
-  if (isRealExec(user)) return null;
+  if (await hasOrgWideVisibility(user)) return null;
   const departments = new Set([user.department]);
   (await getGrantedDepartments(user)).forEach(d => departments.add(d));
   return Array.from(departments);
@@ -499,6 +555,65 @@ app.post('/api/auth/resend-otp', async (req,res) => {
     const emailStatus = emailResult.skipped ? 'skipped' : emailResult.error ? 'failed' : 'sent';
     res.json({ success:true, emailStatus });
   } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+// ── Self-service "forgot password" ─────────────────────────────────────────────
+// Until now, a forgotten password could only be fixed by an admin resetting it
+// (PUT/POST /api/admin/users/:id...) — every user should be able to do this for
+// themselves instead, the same way the sign-in OTP already works: a short-lived
+// code emailed to their own address, same in-memory store, same expiry/attempt
+// limits, just driving a password change instead of a login.
+const pendingPasswordResets = new Map(); // key: lowercased email -> { code, userId, expiresAt, attempts, lastSentAt }
+const RESET_TTL_MS = 15 * 60 * 1000;
+const RESET_RESEND_COOLDOWN_MS = 30 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of pendingPasswordResets) { if (now > entry.expiresAt) pendingPasswordResets.delete(key); }
+}, 5 * 60 * 1000);
+
+app.post('/api/auth/forgot-password', async (req,res) => {
+  try {
+    const { email } = req.body || {};
+    if (!email) return res.status(400).json({ error: 'Email is required' });
+    const key = String(email).toLowerCase();
+    // Always the same response whether or not the account exists, so this can't
+    // be used to probe which emails are registered.
+    const genericResult = { success: true, message: "If an account exists for that email, we've sent a reset code." };
+    const user = await db.findOne({ email: { $regex: new RegExp(`^${email}$`, 'i') } });
+    if (!user || !user.active) return res.json(genericResult);
+
+    const existing = pendingPasswordResets.get(key);
+    if (existing && Date.now() - existing.lastSentAt < RESET_RESEND_COOLDOWN_MS) return res.json(genericResult);
+
+    const code = generateOtp();
+    pendingPasswordResets.set(key, { code, userId: user._id, expiresAt: Date.now() + RESET_TTL_MS, attempts: 0, lastSentAt: Date.now() });
+    await sendEmail(user.email, 'Reset your SARE password', passwordResetCodeEmail(user.name, code)).catch(() => {});
+    res.json(genericResult);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/auth/reset-password-with-code', async (req,res) => {
+  try {
+    const { email, code, newPassword } = req.body || {};
+    if (!email || !code || !newPassword) return res.status(400).json({ error: 'Email, code and new password are required' });
+    if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    const key = String(email).toLowerCase();
+    const entry = pendingPasswordResets.get(key);
+    if (!entry) return res.status(400).json({ error: 'No pending reset for this email — request a new code' });
+    if (Date.now() > entry.expiresAt) { pendingPasswordResets.delete(key); return res.status(400).json({ error: 'That code has expired — request a new one' }); }
+    if (entry.attempts >= RESET_MAX_ATTEMPTS) { pendingPasswordResets.delete(key); return res.status(400).json({ error: 'Too many incorrect attempts — request a new code' }); }
+    if (String(code).trim() !== entry.code) {
+      entry.attempts++;
+      return res.status(400).json({ error: 'Incorrect code — please try again' });
+    }
+    pendingPasswordResets.delete(key);
+    const user = await db.findOne({ _id: entry.userId });
+    if (!user) return res.status(404).json({ error: 'Account no longer exists' });
+    await db.update({ _id: user._id }, { $set: { password: bcrypt.hashSync(newPassword, 10) } });
+    await sendEmail(user.email, 'Your SARE Analytics password has been changed', passwordResetEmail(user.name, user.email, newPassword)).catch(() => {});
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 app.post('/api/auth/register', async (req,res) => {
@@ -623,7 +738,7 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
     const roleDoc = await rolesDb.findOne({ name:role });
     const user = await db.insert({
       name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10),
-      role:role||'Analyst', department:department||'Operations',
+      role:normalizeRole(role)||'Analyst', department:department||'Operations',
       accessLevel:accessLevel||(roleDoc?.accessLevel)||'analyst',
       org:org||'SARE Analytics', active:true, createdAt:new Date()
     });
@@ -638,7 +753,7 @@ app.put('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
   try {
     const { name, email, role, department, accessLevel, org, active, password, onLeave } = req.body;
     const user = await db.findOne({ _id:req.params.id }, { password:0 });
-    const update = { name, email:email?.toLowerCase(), role, department, accessLevel, org, active };
+    const update = { name, email:email?.toLowerCase(), role:normalizeRole(role), department, accessLevel, org, active };
     if (typeof onLeave === 'boolean') {
       update.onLeave = onLeave;
       if (user && user.onLeave !== onLeave) update.leaveSince = onLeave ? new Date() : null;
@@ -691,8 +806,15 @@ app.delete('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
 
 app.get('/api/dept/members', auth, async (req,res) => {
   try {
-    const isExec = req.user.accessLevel === 'executive' || req.user.role === 'admin';
-    const query = isExec ? {} : { department:req.user.department };
+    // Same scoping as everywhere else: a genuine (non-admin) executive sees
+    // everyone; anyone else — including a plain admin — sees their own
+    // department plus whatever they currently hold an approved access grant
+    // for. This feeds the owner/reliever/reviewer pickers on schedules and the
+    // offboarding flow, so a looser rule here would quietly reopen the same
+    // cross-department leak those are guarded against elsewhere.
+    const isExec = await hasOrgWideVisibility(req.user);
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    const query = visibleDepts ? { department: { $in: visibleDepts } } : {};
     const users = await db.find(query, { password:0 });
     res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
   } catch(e) { res.status(500).json({ error:e.message }); }
@@ -835,7 +957,7 @@ app.get('/api/access-requests/mine', auth, async (req,res) => {
 // any genuine executive who can approve for any department.
 app.get('/api/access-requests/inbox', auth, async (req,res) => {
   try {
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin';
     if (!isExec && !canApproveOwnDept) return res.json([]);
     const query = isExec ? { status: 'pending' } : { status: 'pending', department: req.user.department };
@@ -851,7 +973,7 @@ app.post('/api/access-requests/:id/decide', auth, async (req,res) => {
     if (!request) return res.status(404).json({ error: 'Not found' });
     if (request.status !== 'pending') return res.status(400).json({ error: 'This request has already been decided' });
 
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin'
       && req.user.department === request.department;
     if (!isExec && !canApproveOwnDept) return res.status(403).json({ error: 'You are not an approver for this department' });
@@ -893,13 +1015,101 @@ app.post('/api/access-requests/:id/revoke', auth, async (req,res) => {
     if (!request) return res.status(404).json({ error: 'Not found' });
     if (request.status !== 'approved') return res.status(400).json({ error: 'Only an approved grant can be revoked' });
 
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin'
       && req.user.department === request.department;
     if (!isExec && !canApproveOwnDept) return res.status(403).json({ error: 'You are not an approver for this department' });
 
     await accessRequestsDb.update({ _id: request._id }, { $set: { status: 'revoked', expiresAt: new Date(0), revokedBy: req.user.id, revokedByName: req.user.name, revokedAt: new Date() } });
     res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Deletion approval ───────────────────────────────────────────────────────────
+// A plain user should never be able to make something disappear unilaterally —
+// deleting a report, a task, or a schedule needs a manager's sign-off. Anyone at
+// manager level or above (and admin, who already needs adminOnly to reach the
+// admin-only delete routes in the first place) can still delete immediately,
+// since there's no one "above" them in the department to ask. Below that tier,
+// a delete click files a request instead of removing anything, and the actual
+// removal only happens once a manager/senior/executive (same department) or any
+// genuine executive approves it. Every DELETE route in the app funnels through
+// this same gate, so the rule is applied consistently rather than per-endpoint.
+function canDeleteDirectly(user) {
+  return user.role === 'admin' || ['manager','senior','executive'].includes(user.accessLevel);
+}
+async function requestDeletion({ entityType, entityId, label, department, user }) {
+  return deletionRequestsDb.insert({
+    entityType, entityId, label: label || '(untitled)', department: department || user.department,
+    requestedBy: user.id, requestedByName: user.name, requestedByEmail: user.email,
+    status: 'pending', createdAt: new Date()
+  });
+}
+async function performEntityDeletion(entityType, entityId) {
+  if (entityType === 'task') { await tasksDb.remove({ _id: entityId }); return; }
+  if (entityType === 'history') { await historyDb.remove({ _id: entityId }); await notesDb.remove({ historyId: entityId }, { multi: true }); return; }
+  if (entityType === 'schedule') { await schedulesDb.remove({ _id: entityId }); return; }
+  throw new Error('Unknown entity type: ' + entityType);
+}
+const DELETION_ENTITY_LABELS = { task: 'task', history: 'report', schedule: 'schedule' };
+
+// The requester's own deletion requests, so they can see whether something
+// they tried to delete is still pending, was approved, or was denied.
+app.get('/api/deletion-requests/mine', auth, async (req,res) => {
+  try {
+    const mine = await deletionRequestsDb.find({ requestedBy: req.user.id }).sort({ createdAt: -1 });
+    res.json(mine.map(r => ({ ...r, id: r._id })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Requests this user can approve: their own department's manager-level+ users
+// (not admin, who has no department-scoped approval role here), or any genuine
+// executive / all-depts role, who can approve for any department.
+app.get('/api/deletion-requests/inbox', auth, async (req,res) => {
+  try {
+    const isExec = await hasOrgWideVisibility(req.user);
+    const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin';
+    if (!isExec && !canApproveOwnDept) return res.json([]);
+    const query = isExec ? { status: 'pending' } : { status: 'pending', department: req.user.department };
+    const pending = await deletionRequestsDb.find(query).sort({ createdAt: -1 });
+    res.json(pending.map(r => ({ ...r, id: r._id, entityLabel: DELETION_ENTITY_LABELS[r.entityType] || r.entityType })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Approve or deny a pending deletion request. Approving actually performs the
+// deletion; denying leaves the item untouched.
+app.post('/api/deletion-requests/:id/decide', auth, async (req,res) => {
+  try {
+    const request = await deletionRequestsDb.findOne({ _id: req.params.id });
+    if (!request) return res.status(404).json({ error: 'Not found' });
+    if (request.status !== 'pending') return res.status(400).json({ error: 'This request has already been decided' });
+
+    const isExec = await hasOrgWideVisibility(req.user);
+    const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin'
+      && req.user.department === request.department;
+    if (!isExec && !canApproveOwnDept) return res.status(403).json({ error: 'You are not an approver for this department' });
+
+    const { decision, note } = req.body || {}; // decision: 'approved' | 'denied'
+    if (!['approved','denied'].includes(decision)) return res.status(400).json({ error: 'Decision must be approved or denied' });
+
+    if (decision === 'approved') {
+      await performEntityDeletion(request.entityType, request.entityId);
+    }
+    await deletionRequestsDb.update({ _id: request._id }, { $set: {
+      status: decision, decidedBy: req.user.id, decidedByName: req.user.name, decidedAt: new Date(), note: note || ''
+    } });
+
+    const requester = await db.findOne({ _id: request.requestedBy });
+    if (requester) {
+      const kind = DELETION_ENTITY_LABELS[request.entityType] || request.entityType;
+      const subject = decision === 'approved' ? `Deletion approved: ${request.label}` : `Deletion request denied: ${request.label}`;
+      const body = decision === 'approved'
+        ? `<p>${req.user.name} approved your request to delete the ${kind} <b>${request.label}</b>. It has been removed.</p>${note ? `<p>Note: ${note}</p>` : ''}`
+        : `<p>${req.user.name} denied your request to delete the ${kind} <b>${request.label}</b>. It has not been removed.</p>${note ? `<p>Note: ${note}</p>` : ''}`;
+      await sendEmail(requester.email, subject, body).catch(() => {});
+    }
+
+    res.json({ success: true, status: decision });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1039,7 +1249,7 @@ app.put('/api/chat-data', auth, async (req,res) => {
 
 app.get('/api/history', auth, async (req,res) => {
   try {
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const allRecords = await historyDb.find({}).sort({ createdAt: -1 });
 
@@ -1065,7 +1275,7 @@ app.get('/api/history/:id', auth, async (req,res) => {
     const record = await historyDb.findOne({ _id: req.params.id });
     if (!record) return res.status(404).json({ error: 'Not found' });
     // Check access permission — same department-grant scoping as the list endpoint.
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const isOwner = record.userId === req.user.id;
     const vis = record.visibility || 'department';
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
@@ -1084,6 +1294,12 @@ app.delete('/api/history/:id', auth, async (req,res) => {
     if (!record) return res.status(404).json({ error: 'Not found' });
     if (record.userId !== req.user.id && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Only the owner or an admin can delete this analysis' });
+    }
+    if (!canDeleteDirectly(req.user)) {
+      const existing = await deletionRequestsDb.findOne({ entityType: 'history', entityId: record._id, status: 'pending' });
+      if (existing) return res.json({ success: true, pending: true, message: 'A deletion request for this report is already awaiting manager approval.' });
+      await requestDeletion({ entityType: 'history', entityId: record._id, label: record.filename || 'Report', department: record.department, user: req.user });
+      return res.json({ success: true, pending: true, message: 'Deletion requires manager approval — a request has been sent.' });
     }
     await historyDb.remove({ _id: req.params.id });
     await notesDb.remove({ historyId: req.params.id }, { multi: true });
@@ -1127,7 +1343,7 @@ app.get('/api/history/compare/:id1/:id2', auth, async (req,res) => {
 // ── Schedule CRUD ─────────────────────────────────────────────────────────────
 app.get('/api/schedules', auth, async (req,res) => {
   try {
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     let query = {};
     if (!isExec) {
       // Private by default: only the person the work is allocated to (owner), the manager
@@ -1167,6 +1383,17 @@ app.post('/api/schedules', auth, async (req,res) => {
         return res.status(403).json({ error: 'You can only assign report owners within your own department' });
       if (!relieverUser || relieverUser.department !== req.user.department)
         return res.status(403).json({ error: 'You can only assign a reliever within your own department' });
+      // Same for reviewers: the picker only ever shows same-department people for
+      // a plain manager, but a crafted request could still smuggle in someone
+      // else's user id, which would hand that person read access into this
+      // department's submissions (via the reviewer check on GET /api/submissions)
+      // — exactly the kind of cross-department leak that isn't allowed.
+      if ((reviewerIds||[]).length) {
+        const reviewerUsers = await db.find({ _id: { $in: reviewerIds } });
+        if (reviewerUsers.length !== reviewerIds.length || reviewerUsers.some(u => u.department !== req.user.department)) {
+          return res.status(403).json({ error: 'You can only assign reviewers within your own department' });
+        }
+      }
     }
 
     const schedule = await schedulesDb.insert({
@@ -1214,6 +1441,12 @@ app.put('/api/schedules/:id', auth, async (req,res) => {
         return res.status(403).json({ error: 'You can only assign report owners within your own department' });
       if (relieverId && (!relieverUser || relieverUser.department !== req.user.department))
         return res.status(403).json({ error: 'You can only assign a reliever within your own department' });
+      if (reviewerIds !== undefined && reviewerIds.length) {
+        const reviewerUsers = await db.find({ _id: { $in: reviewerIds } });
+        if (reviewerUsers.length !== reviewerIds.length || reviewerUsers.some(u => u.department !== req.user.department)) {
+          return res.status(403).json({ error: 'You can only assign reviewers within your own department' });
+        }
+      }
     }
 
     await schedulesDb.update({ _id: req.params.id }, { $set: { title, description, reportType, frequency, nextDue: nextDue ? new Date(nextDue) : undefined, ownerId, ownerName, ownerEmail, reviewerIds, department, perspective, active, relieverId, relieverName, relieverEmail } });
@@ -1228,6 +1461,12 @@ app.delete('/api/schedules/:id', auth, async (req,res) => {
     const isOwner = schedule.createdBy === req.user.id;
     const isAdminOrExec = req.user.role === 'admin' || req.user.accessLevel === 'executive';
     if (!isOwner && !isAdminOrExec) return res.status(403).json({ error: 'Only the schedule creator or an admin/executive can delete this schedule' });
+    if (!canDeleteDirectly(req.user)) {
+      const existing = await deletionRequestsDb.findOne({ entityType: 'schedule', entityId: schedule._id, status: 'pending' });
+      if (existing) return res.json({ success: true, pending: true, message: 'A deletion request for this schedule is already awaiting manager approval.' });
+      await requestDeletion({ entityType: 'schedule', entityId: schedule._id, label: schedule.title, department: schedule.department, user: req.user });
+      return res.json({ success: true, pending: true, message: 'Deletion requires manager approval — a request has been sent.' });
+    }
     await schedulesDb.remove({ _id: req.params.id });
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1236,7 +1475,7 @@ app.delete('/api/schedules/:id', auth, async (req,res) => {
 // ── Submissions ───────────────────────────────────────────────────────────────
 app.get('/api/submissions', auth, async (req,res) => {
   try {
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const allSubs = await submissionsDb.find({}).sort({ createdAt: -1 });
     if (isExec) return res.json(allSubs.map(s => ({ ...s, id: s._id, fileBuffer: undefined, reportText: undefined })));
 
@@ -1342,7 +1581,7 @@ app.post('/api/submissions/:id/analyse', auth, async (req, res) => {
     const isOwner = sub.submittedById === req.user.id;
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
     const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     let hasGrant = false;
     if (!isOwner && !isReviewer && !isExec) {
       const dept = sub.department || schedule?.department;
@@ -1378,7 +1617,7 @@ app.get('/api/submissions/:id', auth, async (req,res) => {
     if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
       const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-      const isExec = isRealExec(req.user);
+      const isExec = await hasOrgWideVisibility(req.user);
       let hasGrant = false;
       if (!isReviewer && !isExec) {
         const dept = sub.department || schedule?.department;
@@ -1399,7 +1638,7 @@ app.get('/api/submissions/:id/analysis', auth, async (req,res) => {
     if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
       const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-      const isExec = isRealExec(req.user);
+      const isExec = await hasOrgWideVisibility(req.user);
       let hasGrant = false;
       if (!isReviewer && !isExec) {
         const dept = sub.department || schedule?.department;
@@ -1424,7 +1663,7 @@ app.put('/api/submissions/:id/status', auth, async (req,res) => {
     if (!sub) return res.status(404).json({ error: 'Not found' });
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
     const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     let hasGrant = false;
     if (!isReviewer && !isExec) {
       const dept = sub.department || schedule?.department;
@@ -1455,7 +1694,7 @@ app.put('/api/submissions/:id/status', auth, async (req,res) => {
 app.get('/api/kpis/assignees', auth, async (req,res) => {
   try {
     const isAdmin = req.user.role === 'admin';
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
     if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
 
@@ -1577,7 +1816,7 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
 app.get('/api/kpis/trend', auth, async (req,res) => {
   try {
     const isAdmin = req.user.role === 'admin';
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
     // Anyone may pull their own trend (assigneeId === themselves) — this is what
     // powers the chart on "My Ratings & KPIs" so individuals can see their own
@@ -1803,7 +2042,7 @@ app.post('/api/tasks', auth, async (req,res) => {
     let ownerIdVal = req.user.id, ownerNameVal = req.user.name, ownerDeptVal = req.user.department;
     let assignedById = null, assignedByName = null;
     if (ownerId && ownerId !== req.user.id) {
-      const isExec = isRealExec(req.user);
+      const isExec = await hasOrgWideVisibility(req.user);
       const isSenior = ['senior','manager'].includes(req.user.accessLevel);
       const isAdmin = req.user.role === 'admin';
       if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Only a manager (or above) can assign a task to someone else' });
@@ -1910,6 +2149,12 @@ app.delete('/api/tasks/:id', auth, async (req,res) => {
     const task = await tasksDb.findOne({ _id: req.params.id });
     if (!task) return res.status(404).json({ error: 'Not found' });
     if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only delete your own tasks' });
+    if (!canDeleteDirectly(req.user)) {
+      const existing = await deletionRequestsDb.findOne({ entityType: 'task', entityId: task._id, status: 'pending' });
+      if (existing) return res.json({ success: true, pending: true, message: 'A deletion request for this task is already awaiting manager approval.' });
+      await requestDeletion({ entityType: 'task', entityId: task._id, label: task.title, department: task.department, user: req.user });
+      return res.json({ success: true, pending: true, message: 'Deletion requires manager approval — a request has been sent.' });
+    }
     await tasksDb.remove({ _id: req.params.id });
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1922,7 +2167,7 @@ app.delete('/api/tasks/:id', auth, async (req,res) => {
 // can see other departments too.
 app.get('/api/tasks/team', auth, async (req,res) => {
   try {
-    const isExec = isRealExec(req.user);
+    const isExec = await hasOrgWideVisibility(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
     const isAdmin = req.user.role === 'admin';
     if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
@@ -1975,7 +2220,7 @@ app.get('/api/tasks/trend', auth, async (req, res) => {
     const scope = req.query.scope === 'team' ? 'team' : 'mine';
     let ownerIds;
     if (scope === 'team') {
-      const isExec = isRealExec(req.user);
+      const isExec = await hasOrgWideVisibility(req.user);
       const isSenior = ['senior','manager'].includes(req.user.accessLevel);
       const isAdmin = req.user.role === 'admin';
       if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
