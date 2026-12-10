@@ -93,6 +93,12 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
 .topbar-btn:hover{border-color:rgba(255,255,255,0.6);color:#fff;background:rgba(255,255,255,0.2)}
 .topbar-btn.primary{background:#dceffe;color:var(--navy);border-color:#dceffe}
 .topbar-btn.primary:hover{background:#c8e8f8}
+/* .topbar-btn is styled for sitting on the dark navy topbar/hero (translucent white),
+   but it's also reused on plain white cards (e.g. Report Schedules, Query Builder) —
+   there its near-white text was invisible against the white card, leaving only the
+   emoji visible. Give it dark, readable styling whenever it's inside a card instead. */
+.card .topbar-btn:not(.primary){background:var(--gray-50);border-color:var(--gray-200);color:var(--gray-600)}
+.card .topbar-btn:not(.primary):hover{background:var(--gray-100);border-color:var(--gray-200);color:var(--gray-800)}
 .content-body{padding:22px 24px;max-width:100%;overflow-x:hidden}
 /* CARDS */
 .card{background:#fff;border-radius:var(--radius);border:1px solid var(--gray-200);padding:18px 22px;box-shadow:var(--shadow-sm);margin-bottom:14px}
