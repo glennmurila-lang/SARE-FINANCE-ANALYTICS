@@ -1579,7 +1579,13 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
     const isAdmin = req.user.role === 'admin';
     const isExec = isRealExec(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
-    if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
+    // Anyone may pull their own trend (assigneeId === themselves) — this is what
+    // powers the chart on "My Ratings & KPIs" so individuals can see their own
+    // on-time rate, accuracy and task completion over time, not just managers
+    // looking across a team. Looking at anyone else's, or the whole team's
+    // (no assigneeId), still requires manager level or above.
+    const isSelfLookup = req.query.assigneeId && req.query.assigneeId === req.user.id;
+    if (!isSelfLookup && !isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
 
     const { from, to, assigneeId } = req.query;
     let allSubs = await submissionsDb.find({});
@@ -1590,11 +1596,18 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     if (visibleDepts) allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
 
-    if (allSubs.length === 0) return res.json({ granularity: 'month', buckets: [] });
+    // An explicit granularity (the Week/Month toggle on "My KPI trend") wins;
+    // otherwise it's picked automatically from how wide the selected window is.
+    let granularity = req.query.granularity === 'week' || req.query.granularity === 'month' ? req.query.granularity : null;
+    if (allSubs.length === 0) return res.json({ granularity: granularity || 'month', buckets: [] });
 
-    allSubs.sort((a,b) => new Date(a.createdAt) - new Date(b.createdAt));
-    const spanDays = (new Date(allSubs[allSubs.length-1].createdAt) - new Date(allSubs[0].createdAt)) / 86400000;
-    const granularity = spanDays <= 60 ? 'week' : 'month';
+    if (!granularity) {
+      allSubs.sort((a,b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const spanDays = (new Date(allSubs[allSubs.length-1].createdAt) - new Date(allSubs[0].createdAt)) / 86400000;
+      granularity = spanDays <= 60 ? 'week' : 'month';
+    } else {
+      allSubs.sort((a,b) => new Date(a.createdAt) - new Date(b.createdAt));
+    }
 
     // Same window/scope, bucketed the same way, so each point on the trend can
     // carry a task-completion rate alongside on-time rate and accuracy score.
@@ -1750,6 +1763,22 @@ function aggregateTaskSummaries(tasks) {
   return { planned, doneOnTime, delayed, pending, completionRate: planned ? Math.round((doneOnTime / planned) * 100) : null };
 }
 
+// Historical days are locked for planning: a task can only be created (or have
+// its plannedDate moved) for today or a day still to come, never a day that's
+// already gone. This is what keeps "planned in advance" meaningful — without it,
+// someone could backdate a brand-new task onto a day that's already passed.
+// Date-only comparison (midnight to midnight), so "today" is always still open.
+function isPastDay(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  const today = new Date(); today.setHours(0,0,0,0);
+  return d.getTime() < today.getTime();
+}
+// Same idea for a whole week when no specific day is given: a week that has
+// already ended entirely is locked too.
+function weekAlreadyEnded(weekKey) {
+  return isoWeekRange(weekKey).end.getTime() < Date.now();
+}
+
 // ── Weekly task planner (Jira-style: To Do / In Progress / Done) ──────────────
 // Freeform personal tasks, one board per ISO week (Mon–Sun), owned by whoever
 // created them. A manager (or above) can see a read-only summary of what their
@@ -1791,6 +1820,15 @@ app.post('/api/tasks', auth, async (req,res) => {
     }
 
     const plannedDateVal = plannedDate || null;
+    // Lock historical days: a new task can only be planned for today or later,
+    // never backdated onto a day that's already gone (and, if no specific day
+    // is given, not onto a week that's already fully over either).
+    if (plannedDateVal && isPastDay(plannedDateVal)) {
+      return res.status(400).json({ error: "You can't plan a task for a day that's already passed — pick today or a day ahead." });
+    }
+    if (!plannedDateVal && weekKey && weekAlreadyEnded(weekKey)) {
+      return res.status(400).json({ error: "That week is already over — plan the task for the current week or later." });
+    }
     const derivedWeekKey = plannedDateVal
       ? weekKeyForDate(new Date(plannedDateVal + 'T00:00:00'))
       : (weekKey || currentWeekKey());
@@ -1848,6 +1886,14 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
       if (status !== 'done') update.completedAt = null;
     }
     if (plannedDate !== undefined) {
+      // Same historical-day lock as creation — but only when the date is
+      // actually moving to a new value. An existing task that's already dated
+      // in the past (because time has simply moved on since it was planned)
+      // can still have its status/title/description edited freely; it's only
+      // re-dating one onto a past day that's blocked.
+      if (plannedDate && plannedDate !== task.plannedDate && isPastDay(plannedDate)) {
+        return res.status(400).json({ error: "You can't move a task onto a day that's already passed — pick today or a day ahead." });
+      }
       update.plannedDate = plannedDate || null;
       update.weekKey = plannedDate ? weekKeyForDate(new Date(plannedDate + 'T00:00:00')) : (weekKey || task.weekKey);
     } else if (weekKey !== undefined) {
