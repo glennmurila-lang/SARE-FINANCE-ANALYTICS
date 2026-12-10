@@ -666,7 +666,7 @@ app.get('/api/dept/members', auth, async (req,res) => {
     const isExec = req.user.accessLevel === 'executive' || req.user.role === 'admin';
     const query = isExec ? {} : { department:req.user.department };
     const users = await db.find(query, { password:0 });
-    res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, active:u.active, lastLogin:u.lastLogin })));
+    res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
@@ -1371,6 +1371,63 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
     }).sort((a,b) => b.totalSubmissions - a.totalSubmissions);
 
     res.json(result);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── KPI trend over time — same scope/date-window as /api/kpis/assignees, but
+// bucketed by period instead of by person, so progress (or regression) is visible
+// across the selected window. Buckets by week when the window is short (≤ ~60 days,
+// which also covers "a single month"), by month otherwise, so a long window doesn't
+// produce dozens of noisy weekly points.
+app.get('/api/kpis/trend', auth, async (req,res) => {
+  try {
+    const isAdmin = req.user.role === 'admin';
+    const isExec = req.user.accessLevel === 'executive';
+    const isSenior = ['senior','manager'].includes(req.user.accessLevel);
+    if (!isAdmin && !isExec && !isSenior) return res.status(403).json({ error: 'Manager level or above required' });
+
+    const { from, to } = req.query;
+    let allSubs = await submissionsDb.find({});
+    if (from) { const f = new Date(from); allSubs = allSubs.filter(s => new Date(s.createdAt) >= f); }
+    if (to)   { const t = new Date(to);   allSubs = allSubs.filter(s => new Date(s.createdAt) < t); }
+
+    if (allSubs.length === 0) return res.json({ granularity: 'month', buckets: [] });
+
+    allSubs.sort((a,b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const spanDays = (new Date(allSubs[allSubs.length-1].createdAt) - new Date(allSubs[0].createdAt)) / 86400000;
+    const granularity = spanDays <= 60 ? 'week' : 'month';
+
+    const buckets = {};
+    allSubs.forEach(s => {
+      const createdAt = new Date(s.createdAt);
+      let key, label;
+      if (granularity === 'week') {
+        const wi = getIsoWeekInfo(createdAt);
+        key = `${wi.year}-W${String(wi.week).padStart(2,'0')}`;
+        label = wi.startLabel;
+      } else {
+        key = `${createdAt.getFullYear()}-${String(createdAt.getMonth()+1).padStart(2,'0')}`;
+        label = createdAt.toLocaleDateString('en-GB', { month:'short', year:'numeric' });
+      }
+      if (!buckets[key]) buckets[key] = { key, label, total:0, onTimeCount:0, lateCount:0, scoreSum:0, scoreCount:0 };
+      const b = buckets[key];
+      b.total++;
+      if (s.dueDateAtSubmission) {
+        const due = new Date(s.dueDateAtSubmission);
+        if (createdAt.getTime() <= due.getTime()) b.onTimeCount++; else b.lateCount++;
+      }
+      if (typeof s.score === 'number') { b.scoreSum += s.score; b.scoreCount++; }
+    });
+
+    const result = Object.values(buckets).sort((a,b) => a.key.localeCompare(b.key)).map(b => {
+      const rated = b.onTimeCount + b.lateCount;
+      return {
+        key: b.key, label: b.label, totalSubmissions: b.total,
+        onTimeRate: rated ? Math.round((b.onTimeCount / rated) * 100) : null,
+        avgScore: b.scoreCount ? +(b.scoreSum / b.scoreCount).toFixed(1) : null
+      };
+    });
+    res.json({ granularity, buckets: result });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
