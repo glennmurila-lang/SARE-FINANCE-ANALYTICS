@@ -39,6 +39,8 @@ const historyDb   = Datastore.create({ filename: path.join(__dirname, 'data', 'h
 const notesDb     = Datastore.create({ filename: path.join(__dirname, 'data', 'notes.db'),        ...DS_OPTS });
 const schedulesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'schedules.db'),    ...DS_OPTS });
 const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'submissions.db'),...DS_OPTS });
+const accessRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'access_requests.db'), ...DS_OPTS });
+const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
 function parseAIJson(text) {
@@ -398,6 +400,32 @@ function signUserToken(user) {
     JWT_SECRET, { expiresIn:'7d' }
   );
 }
+// ── Department-sensitivity scoping for report content (history, schedules,
+// submissions, KPIs) ──────────────────────────────────────────────────────────
+// An admin account manages users/departments/roles, but is not automatically
+// entitled to read every department's sensitive business reports — only a genuine
+// executive (accessLevel 'executive' on a non-admin account) gets org-wide
+// visibility by default. An admin who needs to look into another department's
+// reports requests time-boxed access via /api/access-requests, approved by that
+// department's manager/senior or any executive — see getGrantedDepartments below.
+function isRealExec(user) {
+  return user.accessLevel === 'executive' && user.role !== 'admin';
+}
+async function getGrantedDepartments(user) {
+  if (user.role !== 'admin') return [];
+  const now = new Date();
+  const grants = await accessRequestsDb.find({ requestedBy: user.id, status: 'approved', expiresAt: { $gt: now } });
+  return grants.map(g => g.department);
+}
+// Returns null to mean "no restriction, sees every department" (real executives),
+// or an array of the specific department names this user may see.
+async function getVisibleDepartments(user) {
+  if (isRealExec(user)) return null;
+  const departments = new Set([user.department]);
+  (await getGrantedDepartments(user)).forEach(d => departments.add(d));
+  return Array.from(departments);
+}
+
 function publicUser(user) {
   return { id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave };
 }
@@ -563,19 +591,19 @@ app.delete('/api/roles/:id', auth, adminOnly, async (req,res) => {
 // ── Users ─────────────────────────────────────────────────────────────────────
 app.get('/api/team/count', auth, async (req,res) => {
   try {
-    const isAdmin = req.user.role === 'admin';
-    const isExec = req.user.accessLevel === 'executive';
-    const isOrgWide = isAdmin || isExec;
+    // Org-wide, by-department headcounts are for genuine executives only — an admin
+    // sees their own department plus any department they currently hold an approved
+    // access grant for (see getVisibleDepartments), same as for report content.
+    const visibleDepts = await getVisibleDepartments(req.user);
+    const isOrgWide = visibleDepts === null;
     const users = isOrgWide
       ? await db.find({})
-      : await db.find({ department: req.user.department });
-    // The org-wide, by-department breakdown is for executives/admins only — a manager
-    // or analyst only gets their own department's headcount, never every department's.
+      : await db.find({ department: { $in: visibleDepts } });
     const byDepartment = {};
     if (isOrgWide) {
       (await db.find({})).forEach(u => { byDepartment[u.department] = (byDepartment[u.department]||0) + 1; });
     } else {
-      byDepartment[req.user.department] = users.length;
+      visibleDepts.forEach(d => { byDepartment[d] = users.filter(u => u.department === d).length; });
     }
     res.json({ count: users.length, scope: isOrgWide ? 'organisation' : 'department', byDepartment });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -763,6 +791,118 @@ app.post('/api/dept/offboard', auth, async (req,res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── Access requests — the admin "back" functionality ──────────────────────────
+// Admin accounts no longer see other departments' report content by default
+// (schedules/submissions/KPIs/history). An admin who genuinely needs a look into
+// another department's reports can request time-boxed access; that department's
+// manager, or any genuine (non-admin) executive, can approve or deny it. Every
+// request and decision is logged in accessRequestsDb for an audit trail. Grants
+// expire automatically after a fixed window rather than lingering indefinitely.
+const ACCESS_GRANT_HOURS = 48;
+
+// Admin requests access to a department's reports.
+app.post('/api/access-requests', auth, async (req,res) => {
+  try {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only admin accounts need to request cross-department access' });
+    const { department, reason } = req.body || {};
+    if (!department) return res.status(400).json({ error: 'Department is required' });
+    if (department === req.user.department) return res.status(400).json({ error: 'You already have access to your own department' });
+    const deptExists = await deptDb.findOne({ name: department });
+    if (!deptExists) return res.status(400).json({ error: 'Unknown department' });
+    const request = {
+      requestedBy: req.user.id,
+      requestedByName: req.user.name,
+      department,
+      reason: reason || '',
+      status: 'pending',
+      createdAt: new Date()
+    };
+    const saved = await accessRequestsDb.insert(request);
+    res.json({ ...saved, id: saved._id });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// The admin's own requests (history of what they've asked for and its status).
+app.get('/api/access-requests/mine', auth, async (req,res) => {
+  try {
+    if (req.user.role !== 'admin') return res.json([]);
+    const mine = await accessRequestsDb.find({ requestedBy: req.user.id }).sort({ createdAt: -1 });
+    res.json(mine.map(r => ({ ...r, id: r._id })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Requests this user can approve: their own department's manager-level+ users, or
+// any genuine executive who can approve for any department.
+app.get('/api/access-requests/inbox', auth, async (req,res) => {
+  try {
+    const isExec = isRealExec(req.user);
+    const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin';
+    if (!isExec && !canApproveOwnDept) return res.json([]);
+    const query = isExec ? { status: 'pending' } : { status: 'pending', department: req.user.department };
+    const pending = await accessRequestsDb.find(query).sort({ createdAt: -1 });
+    res.json(pending.map(r => ({ ...r, id: r._id })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Approve or deny a pending request.
+app.post('/api/access-requests/:id/decide', auth, async (req,res) => {
+  try {
+    const request = await accessRequestsDb.findOne({ _id: req.params.id });
+    if (!request) return res.status(404).json({ error: 'Not found' });
+    if (request.status !== 'pending') return res.status(400).json({ error: 'This request has already been decided' });
+
+    const isExec = isRealExec(req.user);
+    const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin'
+      && req.user.department === request.department;
+    if (!isExec && !canApproveOwnDept) return res.status(403).json({ error: 'You are not an approver for this department' });
+
+    const { decision, note } = req.body || {}; // decision: 'approved' | 'denied'
+    if (!['approved','denied'].includes(decision)) return res.status(400).json({ error: 'Decision must be approved or denied' });
+
+    const update = {
+      status: decision,
+      decidedBy: req.user.id,
+      decidedByName: req.user.name,
+      decidedAt: new Date(),
+      note: note || ''
+    };
+    if (decision === 'approved') {
+      update.expiresAt = new Date(Date.now() + ACCESS_GRANT_HOURS * 60 * 60 * 1000);
+    }
+    await accessRequestsDb.update({ _id: request._id }, { $set: update });
+
+    const requester = await db.findOne({ _id: request.requestedBy });
+    if (requester) {
+      const subject = decision === 'approved'
+        ? `Access approved: ${request.department} reports`
+        : `Access request denied: ${request.department} reports`;
+      const body = decision === 'approved'
+        ? `<p>${req.user.name} approved your request to view <b>${request.department}</b> reports. This access expires in ${ACCESS_GRANT_HOURS} hours.</p>${note ? `<p>Note: ${note}</p>` : ''}`
+        : `<p>${req.user.name} denied your request to view <b>${request.department}</b> reports.</p>${note ? `<p>Note: ${note}</p>` : ''}`;
+      await sendEmail(requester.email, subject, body).catch(() => {});
+    }
+
+    res.json({ success: true, status: decision, expiresAt: update.expiresAt || null });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Revoke an approved (still-active) grant early.
+app.post('/api/access-requests/:id/revoke', auth, async (req,res) => {
+  try {
+    const request = await accessRequestsDb.findOne({ _id: req.params.id });
+    if (!request) return res.status(404).json({ error: 'Not found' });
+    if (request.status !== 'approved') return res.status(400).json({ error: 'Only an approved grant can be revoked' });
+
+    const isExec = isRealExec(req.user);
+    const canApproveOwnDept = ['manager','senior','executive'].includes(req.user.accessLevel) && req.user.role !== 'admin'
+      && req.user.department === request.department;
+    if (!isExec && !canApproveOwnDept) return res.status(403).json({ error: 'You are not an approver for this department' });
+
+    await accessRequestsDb.update({ _id: request._id }, { $set: { status: 'revoked', expiresAt: new Date(0), revokedBy: req.user.id, revokedByName: req.user.name, revokedAt: new Date() } });
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── File parse ────────────────────────────────────────────────────────────────
 const upload = multer({ storage:multer.memoryStorage(), limits:{ fileSize:20*1024*1024 } });
 app.post('/api/parse', auth, upload.array('files',10), (req,res) => {
@@ -899,18 +1039,19 @@ app.put('/api/chat-data', auth, async (req,res) => {
 
 app.get('/api/history', auth, async (req,res) => {
   try {
-    const isAdmin = req.user.role === 'admin';
-    const isExec = req.user.accessLevel === 'executive';
+    const isExec = isRealExec(req.user);
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const allRecords = await historyDb.find({}).sort({ createdAt: -1 });
 
-    // Apply visibility filtering
+    // Apply visibility filtering. An admin is no longer an automatic bypass — they're
+    // scoped exactly like anyone else, plus whatever departments they currently hold
+    // an approved access grant for (see getVisibleDepartments).
     const visible = allRecords.filter(r => {
-      if (isAdmin) return true; // admin sees everything
       if (r.userId === req.user.id) return true; // always see your own
       const vis = r.visibility || 'department'; // legacy records default to department
       if (vis === 'private') return false; // private = owner only
       if (vis === 'organisation') return isExec; // "Organisation" is promised as executive-level-only in the UI
-      if (vis === 'department') return r.department === req.user.department;
+      if (vis === 'department') return isExec || visibleDepts.includes(r.department);
       if (vis === 'shared') return (r.sharedWith||[]).includes(req.user.id);
       return false;
     });
@@ -923,14 +1064,14 @@ app.get('/api/history/:id', auth, async (req,res) => {
   try {
     const record = await historyDb.findOne({ _id: req.params.id });
     if (!record) return res.status(404).json({ error: 'Not found' });
-    // Check access permission
-    const isAdmin = req.user.role === 'admin';
-    const isExec = req.user.accessLevel === 'executive';
+    // Check access permission — same department-grant scoping as the list endpoint.
+    const isExec = isRealExec(req.user);
     const isOwner = record.userId === req.user.id;
     const vis = record.visibility || 'department';
-    const canSee = isAdmin || isOwner ||
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    const canSee = isOwner ||
       (vis === 'organisation' && isExec) ||
-      (vis === 'department' && record.department === req.user.department) ||
+      (vis === 'department' && (isExec || visibleDepts.includes(record.department))) ||
       (vis === 'shared' && (record.sharedWith||[]).includes(req.user.id));
     if (!canSee) return res.status(403).json({ error: 'You do not have permission to view this analysis' });
     res.json({ ...record, id: record._id });
@@ -986,12 +1127,19 @@ app.get('/api/history/compare/:id1/:id2', auth, async (req,res) => {
 // ── Schedule CRUD ─────────────────────────────────────────────────────────────
 app.get('/api/schedules', auth, async (req,res) => {
   try {
-    const isExec = ['executive'].includes(req.user.accessLevel) || req.user.role === 'admin';
+    const isExec = isRealExec(req.user);
     let query = {};
     if (!isExec) {
       // Private by default: only the person the work is allocated to (owner), the manager
-      // who created it, a designated reviewer, or the reliever covering it can see a schedule.
-      query = { $or: [{ ownerId: req.user.id }, { reviewerIds: req.user.id }, { createdBy: req.user.id }, { relieverId: req.user.id }] };
+      // who created it, a designated reviewer, or the reliever covering it can see a
+      // schedule — plus, for an admin only, any department they hold an active access
+      // grant for (an ordinary manager gets no such blanket department visibility; it
+      // was never part of this app's design, and an admin shouldn't get more than that
+      // without an explicit, approved grant).
+      const orConds = [{ ownerId: req.user.id }, { reviewerIds: req.user.id }, { createdBy: req.user.id }, { relieverId: req.user.id }];
+      const grantedDepts = await getGrantedDepartments(req.user);
+      if (grantedDepts.length) orConds.push({ department: { $in: grantedDepts } });
+      query = { $or: orConds };
     }
     const schedules = await schedulesDb.find(query).sort({ nextDue: 1 });
     res.json(schedules.map(s => ({ ...s, id: s._id })));
@@ -1088,22 +1236,25 @@ app.delete('/api/schedules/:id', auth, async (req,res) => {
 // ── Submissions ───────────────────────────────────────────────────────────────
 app.get('/api/submissions', auth, async (req,res) => {
   try {
-    const isAdmin = req.user.role === 'admin';
+    const isExec = isRealExec(req.user);
     const allSubs = await submissionsDb.find({}).sort({ createdAt: -1 });
-    if (isAdmin) return res.json(allSubs.map(s => ({ ...s, id: s._id, fileBuffer: undefined, reportText: undefined })));
+    if (isExec) return res.json(allSubs.map(s => ({ ...s, id: s._id, fileBuffer: undefined, reportText: undefined })));
 
     // Get schedules to check reviewer status
     const schedules = await schedulesDb.find({});
     const scheduleMap = {};
     schedules.forEach(sc => { scheduleMap[sc._id] = sc; });
 
+    // An admin is no longer an automatic bypass here — only their own submissions,
+    // schedules they review, and (if granted) departments they currently hold an
+    // approved access grant for.
+    const grantedDepts = await getGrantedDepartments(req.user);
     const visible = allSubs.filter(s => {
       if (s.submittedById === req.user.id) return true; // own submissions
       const schedule = scheduleMap[s.scheduleId];
-      if (!schedule) return false;
-      const isReviewer = (schedule.reviewerIds||[]).includes(req.user.id);
-      const isExec = req.user.accessLevel === 'executive';
-      return isReviewer || isExec;
+      if (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) return true;
+      const dept = s.department || schedule?.department;
+      return !!dept && grantedDepts.includes(dept);
     });
 
     res.json(visible.map(s => ({ ...s, id: s._id, fileBuffer: undefined, reportText: undefined })));
@@ -1188,12 +1339,16 @@ app.post('/api/submissions/:id/analyse', auth, async (req, res) => {
     }
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Not found' });
-    const isAdmin = req.user.role === 'admin';
     const isOwner = sub.submittedById === req.user.id;
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
     const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-    const isExec = req.user.accessLevel === 'executive';
-    if (!isAdmin && !isOwner && !isReviewer && !isExec) {
+    const isExec = isRealExec(req.user);
+    let hasGrant = false;
+    if (!isOwner && !isReviewer && !isExec) {
+      const dept = sub.department || schedule?.department;
+      hasGrant = !!dept && (await getGrantedDepartments(req.user)).includes(dept);
+    }
+    if (!isOwner && !isReviewer && !isExec && !hasGrant) {
       return res.status(403).json({ error: 'You do not have permission to analyse this submission' });
     }
 
@@ -1219,13 +1374,17 @@ app.get('/api/submissions/:id', auth, async (req,res) => {
   try {
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Not found' });
-    const isAdmin = req.user.role === 'admin';
     const isOwner = sub.submittedById === req.user.id;
-    if (!isAdmin && !isOwner) {
+    if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
       const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-      const isExec = req.user.accessLevel === 'executive';
-      if (!isReviewer && !isExec) return res.status(403).json({ error: 'You do not have permission to view this submission' });
+      const isExec = isRealExec(req.user);
+      let hasGrant = false;
+      if (!isReviewer && !isExec) {
+        const dept = sub.department || schedule?.department;
+        hasGrant = !!dept && (await getGrantedDepartments(req.user)).includes(dept);
+      }
+      if (!isReviewer && !isExec && !hasGrant) return res.status(403).json({ error: 'You do not have permission to view this submission' });
     }
     res.json({ ...sub, id: sub._id });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1236,13 +1395,17 @@ app.get('/api/submissions/:id/analysis', auth, async (req,res) => {
   try {
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Not found' });
-    const isAdmin = req.user.role === 'admin';
     const isOwner = sub.submittedById === req.user.id;
-    if (!isAdmin && !isOwner) {
+    if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
       const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-      const isExec = req.user.accessLevel === 'executive';
-      if (!isReviewer && !isExec) return res.status(403).json({ error: 'Forbidden' });
+      const isExec = isRealExec(req.user);
+      let hasGrant = false;
+      if (!isReviewer && !isExec) {
+        const dept = sub.department || schedule?.department;
+        hasGrant = !!dept && (await getGrantedDepartments(req.user)).includes(dept);
+      }
+      if (!isReviewer && !isExec && !hasGrant) return res.status(403).json({ error: 'Forbidden' });
     }
     if (sub.autoAnalysis) {
       return res.json({ ready: true, analysis: sub.autoAnalysis, analysedAt: sub.autoAnalysedAt });
@@ -1259,11 +1422,15 @@ app.put('/api/submissions/:id/status', auth, async (req,res) => {
   try {
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Not found' });
-    const isAdmin = req.user.role === 'admin';
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
     const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
-    const isExec = req.user.accessLevel === 'executive';
-    if (!isAdmin && !isReviewer && !isExec) return res.status(403).json({ error: 'Only reviewers can update status' });
+    const isExec = isRealExec(req.user);
+    let hasGrant = false;
+    if (!isReviewer && !isExec) {
+      const dept = sub.department || schedule?.department;
+      hasGrant = !!dept && (await getGrantedDepartments(req.user)).includes(dept);
+    }
+    if (!isReviewer && !isExec && !hasGrant) return res.status(403).json({ error: 'Only reviewers can update status' });
     const { status, reviewNote, score } = req.body;
     const allowed = ['submitted','under_review','closed','pending_info'];
     if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid status' });
@@ -1288,16 +1455,25 @@ app.put('/api/submissions/:id/status', auth, async (req,res) => {
 app.get('/api/kpis/assignees', auth, async (req,res) => {
   try {
     const isAdmin = req.user.role === 'admin';
-    const isExec = req.user.accessLevel === 'executive';
+    const isExec = isRealExec(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
-    if (!isAdmin && !isExec && !isSenior) return res.status(403).json({ error: 'Manager level or above required' });
+    if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
 
     // Optional time window — a specific calendar month, or a custom from/to range —
     // so KPIs can be looked at for a period instead of always being all-time.
-    const { from, to } = req.query;
+    const { from, to, assigneeId } = req.query;
     let allSubs = await submissionsDb.find({});
     if (from) { const f = new Date(from); allSubs = allSubs.filter(s => new Date(s.createdAt) >= f); }
     if (to)   { const t = new Date(to);   allSubs = allSubs.filter(s => new Date(s.createdAt) < t); }
+    if (assigneeId) allSubs = allSubs.filter(s => s.submittedById === assigneeId);
+
+    // Department-scope the data itself: only a genuine (non-admin) executive sees
+    // the whole organisation. Everyone else — including admin — sees their own
+    // department plus any departments they currently hold an approved access grant for.
+    if (!isExec) {
+      const visibleDepts = await getVisibleDepartments(req.user);
+      allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
+    }
     const byAssignee = {};
     const nowMs = Date.now();
 
@@ -1382,14 +1558,20 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
 app.get('/api/kpis/trend', auth, async (req,res) => {
   try {
     const isAdmin = req.user.role === 'admin';
-    const isExec = req.user.accessLevel === 'executive';
+    const isExec = isRealExec(req.user);
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
-    if (!isAdmin && !isExec && !isSenior) return res.status(403).json({ error: 'Manager level or above required' });
+    if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
 
-    const { from, to } = req.query;
+    const { from, to, assigneeId } = req.query;
     let allSubs = await submissionsDb.find({});
     if (from) { const f = new Date(from); allSubs = allSubs.filter(s => new Date(s.createdAt) >= f); }
     if (to)   { const t = new Date(to);   allSubs = allSubs.filter(s => new Date(s.createdAt) < t); }
+    if (assigneeId) allSubs = allSubs.filter(s => s.submittedById === assigneeId);
+
+    if (!isExec) {
+      const visibleDepts = await getVisibleDepartments(req.user);
+      allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
+    }
 
     if (allSubs.length === 0) return res.json({ granularity: 'month', buckets: [] });
 
@@ -1465,6 +1647,122 @@ function getIsoWeekInfo(date) {
   const fmt = dt => dt.toLocaleDateString('en-GB', { day:'2-digit', month:'short' });
   return { year: d.getUTCFullYear(), week, startLabel: fmt(monday), endLabel: fmt(sunday) };
 }
+
+// ── Weekly task planner (Jira-style: To Do / In Progress / Done) ──────────────
+// Freeform personal tasks, one board per ISO week (Mon–Sun), owned by whoever
+// created them. A manager (or above) can see a read-only summary of what their
+// team members have pending/in-progress/done, and drill into any one person's
+// board — but cannot edit another person's tasks.
+const TASK_STATUSES = ['todo', 'in_progress', 'done'];
+
+function currentWeekKey() {
+  const { year, week } = getIsoWeekInfo(new Date());
+  return `${year}-W${String(week).padStart(2,'0')}`;
+}
+
+// Create a task on my own board.
+app.post('/api/tasks', auth, async (req,res) => {
+  try {
+    const { title, description, weekKey, status } = req.body || {};
+    if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
+    const st = TASK_STATUSES.includes(status) ? status : 'todo';
+    const task = {
+      ownerId: req.user.id,
+      ownerName: req.user.name,
+      department: req.user.department,
+      title: title.trim(),
+      description: description || '',
+      weekKey: weekKey || currentWeekKey(),
+      status: st,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    const saved = await tasksDb.insert(task);
+    res.json({ ...saved, id: saved._id });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// My own board for a given week (defaults to the current week).
+app.get('/api/tasks/mine', auth, async (req,res) => {
+  try {
+    const weekKey = req.query.week || currentWeekKey();
+    const tasks = await tasksDb.find({ ownerId: req.user.id, weekKey }).sort({ createdAt: 1 });
+    res.json(tasks.map(t => ({ ...t, id: t._id })));
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Edit one of my own tasks (title/description/status/week).
+app.put('/api/tasks/:id', auth, async (req,res) => {
+  try {
+    const task = await tasksDb.findOne({ _id: req.params.id });
+    if (!task) return res.status(404).json({ error: 'Not found' });
+    if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only edit your own tasks' });
+    const { title, description, status, weekKey } = req.body || {};
+    const update = { updatedAt: new Date() };
+    if (title !== undefined) {
+      if (!title.trim()) return res.status(400).json({ error: 'Title cannot be empty' });
+      update.title = title.trim();
+    }
+    if (description !== undefined) update.description = description;
+    if (status !== undefined) {
+      if (!TASK_STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
+      update.status = status;
+    }
+    if (weekKey !== undefined) update.weekKey = weekKey;
+    await tasksDb.update({ _id: req.params.id }, { $set: update });
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Delete one of my own tasks.
+app.delete('/api/tasks/:id', auth, async (req,res) => {
+  try {
+    const task = await tasksDb.findOne({ _id: req.params.id });
+    if (!task) return res.status(404).json({ error: 'Not found' });
+    if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only delete your own tasks' });
+    await tasksDb.remove({ _id: req.params.id });
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Manager+ read-only view of their team's boards for a week: per-person status
+// counts, plus (with ?userId=) the full list of that one person's tasks. Scoped
+// the same way as everything else — a manager only ever sees their own
+// department; a genuine executive (or an admin with a current access grant)
+// can see other departments too.
+app.get('/api/tasks/team', auth, async (req,res) => {
+  try {
+    const isExec = isRealExec(req.user);
+    const isSenior = ['senior','manager'].includes(req.user.accessLevel);
+    const isAdmin = req.user.role === 'admin';
+    if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
+
+    const weekKey = req.query.week || currentWeekKey();
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    const userQuery = visibleDepts ? { department: { $in: visibleDepts } } : {};
+    const teamUsers = await db.find(userQuery, { password: 0 });
+    const teamIds = teamUsers.map(u => u._id);
+
+    if (req.query.userId) {
+      if (!teamIds.includes(req.query.userId)) return res.status(403).json({ error: 'That person is not in a department you can see' });
+      const tasks = await tasksDb.find({ ownerId: req.query.userId, weekKey }).sort({ createdAt: 1 });
+      return res.json({ userId: req.query.userId, weekKey, tasks: tasks.map(t => ({ ...t, id: t._id })) });
+    }
+
+    const allTasks = await tasksDb.find({ ownerId: { $in: teamIds }, weekKey });
+    const byUser = {};
+    teamUsers.forEach(u => {
+      byUser[u._id] = { userId: u._id, name: u.name, department: u.department, todo: 0, in_progress: 0, done: 0, total: 0 };
+    });
+    allTasks.forEach(t => {
+      const row = byUser[t.ownerId];
+      if (!row) return;
+      row[t.status] = (row[t.status] || 0) + 1;
+      row.total++;
+    });
+    res.json({ weekKey, members: Object.values(byUser).sort((a,b) => a.name.localeCompare(b.name)) });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
 
 // ── My own KPIs (any authenticated user, own data only) ────────────────────────
 app.get('/api/kpis/mine', auth, async (req,res) => {
