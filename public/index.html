@@ -1292,10 +1292,46 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           </div>
         </div>
         <div id="tasks-mine-panel">
+          <div class="card" style="margin-bottom:14px" id="tasktrend-card-mine">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+              <div>
+                <div class="card-title" style="margin-bottom:2px">📈 My task completion trend</div>
+                <div style="font-size:11px;color:var(--gray-500)" id="tasktrend-sub-mine">Your weekly task completion rate over time.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button class="btn-secondary" id="tasktrend-gran-mine-week" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('mine','week')">Week</button>
+                <button class="btn-secondary" id="tasktrend-gran-mine-month" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('mine','month')">Month</button>
+                <button class="btn-secondary" id="tasktrend-gran-mine-custom" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('mine','custom')">Custom range</button>
+                <input type="date" id="tasktrend-from-mine" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadTaskTrend('mine')">
+                <span id="tasktrend-to-sep-mine" style="display:none;font-size:11px;color:var(--gray-400)">to</span>
+                <input type="date" id="tasktrend-to-mine" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadTaskTrend('mine')">
+              </div>
+            </div>
+            <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
+            <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
+          </div>
           <div style="margin-bottom:10px"><button class="btn-primary" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button></div>
           <div id="tasks-board" style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px"></div>
         </div>
         <div id="tasks-team-panel" style="display:none">
+          <div class="card" style="margin-bottom:14px" id="tasktrend-card-team">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+              <div>
+                <div class="card-title" style="margin-bottom:2px">📈 Team task completion trend</div>
+                <div style="font-size:11px;color:var(--gray-500)" id="tasktrend-sub-team">Your visible team's combined task completion rate over time.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button class="btn-secondary" id="tasktrend-gran-team-week" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('team','week')">Week</button>
+                <button class="btn-secondary" id="tasktrend-gran-team-month" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('team','month')">Month</button>
+                <button class="btn-secondary" id="tasktrend-gran-team-custom" style="width:auto;padding:5px 10px;font-size:11px" onclick="setTaskTrendPeriod('team','custom')">Custom range</button>
+                <input type="date" id="tasktrend-from-team" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadTaskTrend('team')">
+                <span id="tasktrend-to-sep-team" style="display:none;font-size:11px;color:var(--gray-400)">to</span>
+                <input type="date" id="tasktrend-to-team" class="form-input" style="display:none;width:135px;padding:6px 8px;font-size:11px" onchange="loadTaskTrend('team')">
+              </div>
+            </div>
+            <div id="tasktrend-empty-team" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
+            <div class="chart-wrap" id="tasktrend-wrap-team" style="height:200px"><canvas id="chart-tasktrend-team" role="img" aria-label="Team task completion trend">Task completion trend.</canvas></div>
+          </div>
           <div id="tasks-team-summary"></div>
           <div id="tasks-team-detail" style="margin-top:14px"></div>
         </div>
@@ -3217,11 +3253,108 @@ function jumpToTaskDate() {
   if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
 }
 
+// ── Task Planner trend chart (mine + team) ─────────────────────────────────────
+// "Week"/"Month" give a quick recent-history view (last ~12 weeks or ~12 months);
+// "Custom range" reveals from/to date pickers. Either way the backend buckets and
+// picks week-vs-month granularity itself (see /api/tasks/trend), so this just has
+// to tell it which window to look at.
+let taskTrendPeriod = { mine: 'week', team: 'week' };
+
+function setTaskTrendPeriod(scope, period) {
+  taskTrendPeriod[scope] = period;
+  ['week','month','custom'].forEach(p => {
+    const btn = document.getElementById(`tasktrend-gran-${scope}-${p}`);
+    if (btn) btn.classList.toggle('btn-primary', p === period);
+  });
+  const showCustom = period === 'custom';
+  const fromEl = document.getElementById(`tasktrend-from-${scope}`);
+  const sepEl = document.getElementById(`tasktrend-to-sep-${scope}`);
+  const toEl = document.getElementById(`tasktrend-to-${scope}`);
+  if (fromEl) fromEl.style.display = showCustom ? 'inline-block' : 'none';
+  if (sepEl) sepEl.style.display = showCustom ? 'inline' : 'none';
+  if (toEl) toEl.style.display = showCustom ? 'inline-block' : 'none';
+  loadTaskTrend(scope);
+}
+
+function buildTaskTrendQuery(scope) {
+  const period = taskTrendPeriod[scope] || 'week';
+  const params = ['scope=' + scope];
+  if (period === 'week') {
+    params.push('granularity=week');
+    const from = new Date(); from.setDate(from.getDate() - 7*11);
+    params.push('from=' + from.toISOString());
+  } else if (period === 'month') {
+    params.push('granularity=month');
+    const from = new Date(); from.setMonth(from.getMonth() - 11, 1);
+    params.push('from=' + from.toISOString());
+  } else {
+    const fromInput = document.getElementById(`tasktrend-from-${scope}`)?.value || '';
+    const toInput = document.getElementById(`tasktrend-to-${scope}`)?.value || '';
+    if (fromInput) params.push('from=' + new Date(fromInput + 'T00:00:00').toISOString());
+    if (toInput) params.push('to=' + new Date(toInput + 'T23:59:59.999').toISOString());
+  }
+  return '?' + params.join('&');
+}
+
+async function loadTaskTrend(scope) {
+  const wrap = document.getElementById(`tasktrend-wrap-${scope}`);
+  const empty = document.getElementById(`tasktrend-empty-${scope}`);
+  try {
+    const trend = await api('/api/tasks/trend' + buildTaskTrendQuery(scope));
+    renderTaskTrendChart(scope, trend);
+  } catch(e) {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = e.message; empty.style.display = 'block'; }
+  }
+}
+
+function renderTaskTrendChart(scope, trend) {
+  const wrap = document.getElementById(`tasktrend-wrap-${scope}`);
+  const empty = document.getElementById(`tasktrend-empty-${scope}`);
+  const sub = document.getElementById(`tasktrend-sub-${scope}`);
+  const buckets = (trend && trend.buckets) || [];
+  // Same graceful-degrade approach as the KPI trend chart: if Chart.js didn't
+  // load (blocked CDN, offline), show a message instead of throwing.
+  if (typeof Chart === 'undefined') {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Trend chart unavailable — the charting library didn’t load.'; empty.style.display = 'block'; }
+    return;
+  }
+  dc('tasktrend_' + scope);
+  if (buckets.length < 2) {
+    if (wrap) wrap.style.display = 'none';
+    if (empty) { empty.textContent = 'Not enough planned tasks in this period to chart a trend yet.'; empty.style.display = 'block'; }
+    return;
+  }
+  if (wrap) wrap.style.display = 'block';
+  if (empty) empty.style.display = 'none';
+  if (sub) sub.textContent = (scope === 'mine' ? 'Your' : "Your visible team's combined") + ` task completion rate, by ${trend.granularity === 'week' ? 'week' : 'month'}.`;
+  const base = { responsive:true, maintainAspectRatio:false, interaction:{mode:'index',intersect:false}, plugins:{legend:{display:false},tooltip:{mode:'index',intersect:false,callbacks:{label:ctx=>{
+    const b = buckets[ctx.dataIndex];
+    return `Completion rate: ${b.completionRate===null?'—':b.completionRate+'%'} (${b.doneOnTime}/${b.planned} on time, ${b.delayed} delayed)`;
+  }}}}, scales:{
+    x:{grid:{display:false},ticks:{font:{size:10},color:'#9CA3AF'}},
+    y:{min:0,max:100,grid:{color:'rgba(0,0,0,0.04)'},ticks:{font:{size:10},color:'#9CA3AF',callback:v=>v+'%'}}
+  }};
+  charts['tasktrend_' + scope] = new Chart(document.getElementById(`chart-tasktrend-${scope}`), {
+    type: 'line',
+    data: {
+      labels: buckets.map(b => b.label),
+      datasets: [
+        { label:'Completion rate', data: buckets.map(b => b.completionRate), borderColor:'#8B5CF6', backgroundColor:'rgba(139,92,246,0.08)', tension:0.35, pointRadius:4, pointBackgroundColor:'#8B5CF6', fill:true, spanGaps:true }
+      ]
+    },
+    options: base
+  });
+}
+
 function loadTasksView() {
   const canSeeTeam = !!window._canSeeManagerFeatures;
   document.getElementById('tasks-tabs').innerHTML = canSeeTeam ? `
     <button class="btn-secondary" id="tasks-tab-mine" style="width:auto;padding:5px 12px;font-size:11px" onclick="switchTasksTab('mine')">My Tasks</button>
     <button class="btn-secondary" id="tasks-tab-team" style="width:auto;padding:5px 12px;font-size:11px" onclick="switchTasksTab('team')">Team Tasks</button>` : '';
+  setTaskTrendPeriod('mine', taskTrendPeriod.mine || 'week');
+  if (canSeeTeam) setTaskTrendPeriod('team', taskTrendPeriod.team || 'week');
   switchTasksTab(tasksActiveTab);
 }
 
