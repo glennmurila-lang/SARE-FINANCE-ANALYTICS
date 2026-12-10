@@ -887,11 +887,27 @@ app.get('/api/schedules', auth, async (req,res) => {
 
 app.post('/api/schedules', auth, async (req,res) => {
   try {
+    const isAdminOrExec = req.user.role === 'admin' || req.user.accessLevel === 'executive';
     const allowed = ['executive','senior','manager'].includes(req.user.accessLevel) || req.user.role === 'admin';
     if (!allowed) return res.status(403).json({ error: 'Senior role or above required to create schedules' });
     const { title, description, reportType, frequency, firstDueDate, ownerId, ownerName, ownerEmail, reviewerIds, department, perspective, relieverId, relieverName, relieverEmail } = req.body;
     if (!title || !firstDueDate || !ownerId) return res.status(400).json({ error: 'Title, due date and owner required' });
     if (!relieverId) return res.status(400).json({ error: 'A reliever (backup) is required for every schedule' });
+
+    // A manager (non-admin, non-executive) may only assign work to people in their own
+    // department — enforced here server-side, not just by hiding other departments in the
+    // dropdown, so a crafted request can't assign across departments either.
+    if (!isAdminOrExec) {
+      const [ownerUser, relieverUser] = await Promise.all([
+        db.findOne({ _id: ownerId }),
+        db.findOne({ _id: relieverId })
+      ]);
+      if (!ownerUser || ownerUser.department !== req.user.department)
+        return res.status(403).json({ error: 'You can only assign report owners within your own department' });
+      if (!relieverUser || relieverUser.department !== req.user.department)
+        return res.status(403).json({ error: 'You can only assign a reliever within your own department' });
+    }
+
     const schedule = await schedulesDb.insert({
       title, description: description||'', reportType: reportType||'financial',
       frequency, firstDueDate: new Date(firstDueDate),
@@ -925,6 +941,20 @@ app.put('/api/schedules/:id', auth, async (req,res) => {
     const isAdminOrExec = req.user.role === 'admin' || req.user.accessLevel === 'executive';
     if (!isOwner && !isAdminOrExec) return res.status(403).json({ error: 'Only the schedule creator or an admin/executive can edit this schedule' });
     const { title, description, reportType, frequency, nextDue, ownerId, ownerName, ownerEmail, reviewerIds, department, perspective, active, relieverId, relieverName, relieverEmail } = req.body;
+
+    // Same department restriction as creation applies when a non-admin/exec changes who owns
+    // or covers a schedule.
+    if (!isAdminOrExec) {
+      const [ownerUser, relieverUser] = await Promise.all([
+        ownerId ? db.findOne({ _id: ownerId }) : null,
+        relieverId ? db.findOne({ _id: relieverId }) : null
+      ]);
+      if (ownerId && (!ownerUser || ownerUser.department !== req.user.department))
+        return res.status(403).json({ error: 'You can only assign report owners within your own department' });
+      if (relieverId && (!relieverUser || relieverUser.department !== req.user.department))
+        return res.status(403).json({ error: 'You can only assign a reliever within your own department' });
+    }
+
     await schedulesDb.update({ _id: req.params.id }, { $set: { title, description, reportType, frequency, nextDue: nextDue ? new Date(nextDue) : undefined, ownerId, ownerName, ownerEmail, reviewerIds, department, perspective, active, relieverId, relieverName, relieverEmail } });
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
