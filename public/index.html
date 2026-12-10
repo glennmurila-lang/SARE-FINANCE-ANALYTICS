@@ -1219,6 +1219,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div class="card-title" style="margin:0">📅 Report schedules</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="topbar-btn" id="sch-leave-btn" onclick="toggleMyLeave()">🌴 Mark myself on leave</button>
+              <button class="topbar-btn" id="sch-offboard-btn" style="display:none" onclick="openOffboardModal()">🚪 Offboard team member</button>
               <button class="topbar-btn primary" onclick="openAddSchedule()">＋ Create schedule</button>
             </div>
           </div>
@@ -3325,6 +3326,9 @@ let allSchedules = [];
 
 // ── Load schedules ────────────────────────────────────────────────────────────
 async function loadSchedules() {
+  // Offboarding (and schedule creation) needs senior/manager level or above.
+  const offboardBtn = document.getElementById('sch-offboard-btn');
+  if (offboardBtn) offboardBtn.style.display = canManageSchedules() ? 'inline-flex' : 'none';
   // Show loading immediately
   document.getElementById('schedules-empty').style.display='none';
   document.getElementById('schedules-list').innerHTML='<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading schedules...</div>';
@@ -4122,6 +4126,81 @@ async function downloadSubmission(id, filename) {
 }
 
 // ── Create/edit schedule modal ────────────────────────────────────────────────
+// Same gate the server uses for who may create/edit schedules and offboard people.
+function canManageSchedules() {
+  return USER?.role === 'admin' || ['executive','senior','manager'].includes(USER?.accessLevel);
+}
+
+// ── Offboard a team member: deactivate them and move their schedules to someone else ──
+async function openOffboardModal() {
+  if (!canManageSchedules()) { toast('🔒 Manager role or above is required to offboard a team member'); return; }
+  await loadAssignableUsers(true); // force-refresh so a just-added user shows up
+  document.getElementById('modal-title').textContent = 'Offboard a team member';
+  document.getElementById('modal-sub').textContent = 'Deactivate someone who has left and move their report schedules to a replacement.';
+  document.getElementById('modal-error').style.display = 'none';
+  const candidates = assignableUsers.filter(u => u.active !== false && (u._id||u.id) !== USER?.id);
+  if (candidates.length === 0) {
+    document.getElementById('modal-body').innerHTML = `<div style="font-size:13px;color:var(--gray-500)">There's no one else in your department to offboard yet.</div>`;
+    document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Close</button>`;
+    document.getElementById('modal-overlay').style.display = 'flex';
+    return;
+  }
+  const exitOptions = `<option value="">— Select who has exited —</option>` + scheduleUserOptionsHtml(candidates);
+  document.getElementById('modal-body').innerHTML = `
+    <div class="form-group"><label class="form-label">Who has exited the company?</label><select class="form-select" id="ob-exiting" onchange="refreshOffboardReplacementOptions()">${exitOptions}</select></div>
+    <div class="form-group"><label class="form-label">Move their schedules to</label><select class="form-select" id="ob-replacement"><option value="">— Select who has exited first —</option></select>
+      <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Must be an active person in the same department. They'll take over everywhere the exiting person was owner, reliever, or reviewer, and be notified by email.</div>
+    </div>
+    <div id="ob-preview" style="font-size:12px;color:var(--gray-600);display:none;margin-top:4px;padding:8px 10px;background:var(--gray-50);border-radius:6px"></div>`;
+  document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px;background:#DC2626" onclick="submitOffboard()">Deactivate and transfer</button>`;
+  document.getElementById('modal-overlay').style.display = 'flex';
+}
+
+function refreshOffboardReplacementOptions() {
+  const exitingId = document.getElementById('ob-exiting')?.value || '';
+  const replacementSel = document.getElementById('ob-replacement');
+  const preview = document.getElementById('ob-preview');
+  if (!replacementSel) return;
+  if (!exitingId) {
+    replacementSel.innerHTML = '<option value="">— Select who has exited first —</option>';
+    if (preview) preview.style.display = 'none';
+    return;
+  }
+  const exiting = assignableUsers.find(u => (u._id||u.id) === exitingId);
+  const sameDept = assignableUsers.filter(u => u.active !== false && (u._id||u.id) !== exitingId && u.department === exiting?.department);
+  replacementSel.innerHTML = '<option value="">— Select a replacement —</option>' + scheduleUserOptionsHtml(sameDept);
+  if (preview && exiting) {
+    const owned = allSchedules.filter(s => s.ownerId === exitingId).length;
+    const relieved = allSchedules.filter(s => s.relieverId === exitingId).length;
+    const reviewed = allSchedules.filter(s => (s.reviewerIds||[]).includes(exitingId)).length;
+    preview.style.display = 'block';
+    preview.textContent = (owned+relieved+reviewed) > 0
+      ? `${exiting.name} currently has ${owned} report${owned===1?'':'s'} as owner, ${relieved} as reliever, and ${reviewed} as reviewer — all will move to the replacement.`
+      : `${exiting.name} has no active report schedules right now — they'll just be deactivated.`;
+  }
+}
+
+async function submitOffboard() {
+  document.getElementById('modal-error').style.display = 'none';
+  const userId = document.getElementById('ob-exiting')?.value;
+  const replacementId = document.getElementById('ob-replacement')?.value;
+  if (!userId) { document.getElementById('modal-error').textContent = 'Select who has exited'; document.getElementById('modal-error').style.display = 'block'; return; }
+  if (!replacementId) { document.getElementById('modal-error').textContent = 'Select who their schedules should move to'; document.getElementById('modal-error').style.display = 'block'; return; }
+  const exitingName = assignableUsers.find(u => (u._id||u.id)===userId)?.name || 'this person';
+  if (!confirm(`Deactivate ${exitingName} and move all their report schedules to the replacement? This can't be undone automatically.`)) return;
+  try {
+    const resp = await api('/api/dept/offboard', 'POST', { userId, replacementId });
+    closeModal();
+    await loadAssignableUsers(true);
+    loadSchedules();
+    const t = resp.transferred || {};
+    toast(`✅ ${exitingName} deactivated — ${t.total||0} schedule${t.total===1?'':'s'} moved to ${resp.replacement?.name||'the replacement'}`);
+    if (resp.needsManualReliever > 0) {
+      setTimeout(() => toast(`⚠ ${resp.needsManualReliever} schedule${resp.needsManualReliever===1?'':'s'} need${resp.needsManualReliever===1?'s':''} a reliever picked by hand — no one else was available in that department`), 1200);
+    }
+  } catch(e) { document.getElementById('modal-error').textContent = e.message; document.getElementById('modal-error').style.display = 'block'; }
+}
+
 // Build the <option> list for an owner/reliever <select> from a given user list.
 function scheduleUserOptionsHtml(list, selectedId) {
   return list.map(u => `<option value="${u._id||u.id}" data-email="${u.email}" data-name="${u.name}" data-department="${u.department||''}" ${((u._id||u.id)===selectedId)?'selected':''}>${u.name} (${u.email})</option>`).join('');
