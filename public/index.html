@@ -3310,6 +3310,17 @@ function saveQueryToHistory() {
 // ── Scheduling state ──────────────────────────────────────────────────────────
 let selectedFrequency = 'monthly';
 let allUsers = [];
+// People a non-admin user is allowed to assign work to or share with: managers/analysts see
+// only their own department, executives/admins see everyone — exactly what /api/dept/members
+// already scopes server-side. Kept separate from allUsers (which needs real admin rights via
+// /api/admin/users) so a manager picking a report owner isn't silently handed an empty list.
+let assignableUsers = [];
+async function loadAssignableUsers(force) {
+  if (force || assignableUsers.length === 0) {
+    try { assignableUsers = await api('/api/dept/members'); } catch { assignableUsers = []; }
+  }
+  return assignableUsers;
+}
 let allSchedules = [];
 
 // ── Load schedules ────────────────────────────────────────────────────────────
@@ -4111,10 +4122,39 @@ async function downloadSubmission(id, filename) {
 }
 
 // ── Create/edit schedule modal ────────────────────────────────────────────────
+// Build the <option> list for an owner/reliever <select> from a given user list.
+function scheduleUserOptionsHtml(list, selectedId) {
+  return list.map(u => `<option value="${u._id||u.id}" data-email="${u.email}" data-name="${u.name}" data-department="${u.department||''}" ${((u._id||u.id)===selectedId)?'selected':''}>${u.name} (${u.email})</option>`).join('');
+}
+// Build the reviewer checkbox list from a given user list, preserving which ids are checked.
+function scheduleReviewerCheckboxesHtml(list, selectedIds) {
+  selectedIds = selectedIds || [];
+  return list.map(u => `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;cursor:pointer"><input type="checkbox" value="${u._id||u.id}" ${selectedIds.includes(u._id||u.id)?'checked':''} style="cursor:pointer"> ${u.name} — ${u.role||''}${u.department?' · '+u.department:''}</label>`).join('');
+}
+// Distinct departments present in a user list, for the "Department" filter dropdown.
+function scheduleDeptOptionsHtml(list, selectedDept) {
+  const depts = [...new Set(list.map(u=>u.department).filter(Boolean))].sort();
+  return depts.map(d => `<option value="${d}" ${d===selectedDept?'selected':''}>${d}</option>`).join('');
+}
+// Re-filter the owner/reliever/reviewer lists in the open schedule modal when the
+// Department dropdown changes, preserving whatever selection is still valid.
+function filterScheduleAssignees() {
+  const deptSel = document.getElementById('sch-dept-filter');
+  const dept = deptSel ? deptSel.value : '';
+  const filtered = dept ? assignableUsers.filter(u => u.department === dept) : assignableUsers;
+  const ownerSel = document.getElementById('sch-owner');
+  const relieverSel = document.getElementById('sch-reliever');
+  const prevOwner = ownerSel ? ownerSel.value : '';
+  const prevReliever = relieverSel ? relieverSel.value : '';
+  const prevReviewerIds = Array.from(document.querySelectorAll('#reviewer-checkboxes input:checked')).map(cb=>cb.value);
+  if (ownerSel) ownerSel.innerHTML = scheduleUserOptionsHtml(filtered, prevOwner);
+  if (relieverSel) relieverSel.innerHTML = '<option value="">— Select a reliever —</option>' + scheduleUserOptionsHtml(filtered, prevReliever);
+  const reviewerBox = document.getElementById('reviewer-checkboxes');
+  if (reviewerBox) reviewerBox.innerHTML = scheduleReviewerCheckboxesHtml(filtered, prevReviewerIds);
+}
+
 async function openAddSchedule() {
-  if (allUsers.length === 0) {
-    try { allUsers = await api('/api/admin/users'); } catch { allUsers = []; }
-  }
+  await loadAssignableUsers();
   document.getElementById('modal-title').textContent = 'Create report schedule';
   document.getElementById('modal-sub').textContent = 'Set up a recurring report request with automatic notifications.';
   document.getElementById('modal-error').style.display = 'none';
@@ -4122,7 +4162,13 @@ async function openAddSchedule() {
   const dateStr = tomorrow.toISOString().slice(0,10);
   const rtOptions = ['financial','management','board','audit','dashboard','investor'].map(r =>
     `<option value="${r}">${{financial:'Financial Report',management:'Management Accounts',board:'Board Report',audit:'Audit Report',dashboard:'Dashboard Report',investor:'Investor Brief'}[r]}</option>`).join('');
-  const userOptions = allUsers.map(u => `<option value="${u._id||u.id}" data-email="${u.email}" data-name="${u.name}">${u.name} (${u.email})</option>`).join('');
+  const isExecOrAdmin = USER?.role==='admin' || USER?.accessLevel==='executive';
+  const userOptions = scheduleUserOptionsHtml(assignableUsers);
+  const deptFilterHtml = isExecOrAdmin
+    ? `<div class="form-group"><label class="form-label">Department</label><select class="form-select" id="sch-dept-filter" onchange="filterScheduleAssignees()"><option value="">All departments</option>${scheduleDeptOptionsHtml(assignableUsers,'')}</select>
+        <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Filter the people below to one department, or leave as "All" to assign across departments.</div>
+      </div>`
+    : `<div style="font-size:11px;color:var(--gray-500);margin:-4px 0 10px">Showing people in your department (${USER?.department||'—'}).</div>`;
   document.getElementById('modal-body').innerHTML = `
     <div class="form-group"><label class="form-label">Report title</label><input class="form-input" id="sch-title" type="text" placeholder="e.g. Monthly Finance Report"></div>
     <div class="form-group"><label class="form-label">Description (optional)</label><input class="form-input" id="sch-desc" type="text" placeholder="What should be included in this report?"></div>
@@ -4139,13 +4185,14 @@ async function openAddSchedule() {
       <input type="hidden" id="sch-freq" value="monthly">
     </div>
     <div class="form-group"><label class="form-label">First due date</label><input class="form-input" id="sch-duedate" type="date" value="${dateStr}"></div>
+    ${deptFilterHtml}
     <div class="form-group"><label class="form-label">Report owner (who submits the report)</label><select class="form-select" id="sch-owner">${userOptions}</select></div>
     <div class="form-group"><label class="form-label">Reliever (backup owner if they go on leave)</label><select class="form-select" id="sch-reliever"><option value="">— Select a reliever —</option>${userOptions}</select>
       <div style="font-size:11px;color:var(--gray-500);margin-top:4px">If the owner marks themselves on leave, reminders and this report move to the reliever until the owner returns.</div>
     </div>
     <div class="form-group"><label class="form-label">Reviewers (who gets the insights)</label>
       <div id="reviewer-checkboxes" style="max-height:120px;overflow-y:auto;border:1.5px solid var(--gray-200);border-radius:var(--radius-sm);padding:8px">
-        ${allUsers.map(u => `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;cursor:pointer"><input type="checkbox" value="${u._id||u.id}" style="cursor:pointer"> ${u.name} — ${u.role||''}</label>`).join('')}
+        ${scheduleReviewerCheckboxesHtml(assignableUsers)}
       </div>
     </div>`;
   document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitCreateSchedule()">Create schedule</button>`;
@@ -4184,7 +4231,7 @@ async function submitCreateSchedule() {
     relieverId: relieverSelect?.value || '',
     relieverName: relieverOpt?.dataset.name || '',
     relieverEmail: relieverOpt?.dataset.email || '',
-    reviewerIds, department: USER?.department || ''
+    reviewerIds, department: ownerOpt?.dataset.department || USER?.department || ''
   };
   if (!body.title) { document.getElementById('modal-error').textContent = 'Report title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   if (!body.relieverId) { document.getElementById('modal-error').textContent = 'A reliever (backup) is required for every schedule'; document.getElementById('modal-error').style.display = 'block'; return; }
@@ -4196,9 +4243,7 @@ async function submitCreateSchedule() {
 }
 
 async function openEditSchedule(id) {
-  if (allUsers.length === 0) {
-    try { allUsers = await api('/api/admin/users'); } catch { allUsers = []; }
-  }
+  await loadAssignableUsers();
   const schedule = allSchedules.find(s => (s.id||s._id) === id);
   if (!schedule) { toast('Schedule not found'); return; }
   document.getElementById('modal-title').textContent = 'Edit report schedule';
@@ -4206,20 +4251,27 @@ async function openEditSchedule(id) {
   document.getElementById('modal-error').style.display = 'none';
   const rtOptions = ['financial','management','board','audit','dashboard','investor'].map(r =>
     `<option value="${r}" ${r===schedule.reportType?'selected':''}>${{financial:'Financial Report',management:'Management Accounts',board:'Board Report',audit:'Audit Report',dashboard:'Dashboard Report',investor:'Investor Brief'}[r]}</option>`).join('');
-  const userOptions = (selectedId) => allUsers.map(u => `<option value="${u._id||u.id}" data-email="${u.email}" data-name="${u.name}" ${((u._id||u.id)===selectedId)?'selected':''}>${u.name} (${u.email})</option>`).join('');
   const nextDueStr = schedule.nextDue ? new Date(schedule.nextDue).toISOString().slice(0,10) : '';
+  const isExecOrAdmin = USER?.role==='admin' || USER?.accessLevel==='executive';
+  // Filter defaults to "All departments" so the owner's existing assignment stays visible either way.
+  const deptFilterHtml = isExecOrAdmin
+    ? `<div class="form-group"><label class="form-label">Department</label><select class="form-select" id="sch-dept-filter" onchange="filterScheduleAssignees()"><option value="">All departments</option>${scheduleDeptOptionsHtml(assignableUsers, '')}</select>
+        <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Filter the people below to one department, or leave as "All" to assign across departments.</div>
+      </div>`
+    : `<div style="font-size:11px;color:var(--gray-500);margin:-4px 0 10px">Showing people in your department (${USER?.department||'—'}).</div>`;
   document.getElementById('modal-body').innerHTML = `
     <div class="form-group"><label class="form-label">Report title</label><input class="form-input" id="sch-title" type="text" value="${schedule.title||''}"></div>
     <div class="form-group"><label class="form-label">Description (optional)</label><input class="form-input" id="sch-desc" type="text" value="${schedule.description||''}"></div>
     <div class="form-group"><label class="form-label">Report type</label><select class="form-select" id="sch-type">${rtOptions}</select></div>
     <div class="form-group"><label class="form-label">Next due date</label><input class="form-input" id="sch-nextdue" type="date" value="${nextDueStr}"></div>
-    <div class="form-group"><label class="form-label">Report owner (who submits the report)</label><select class="form-select" id="sch-owner">${userOptions(schedule.ownerId)}</select></div>
-    <div class="form-group"><label class="form-label">Reliever (backup owner if they go on leave)</label><select class="form-select" id="sch-reliever"><option value="">— Select a reliever —</option>${userOptions(schedule.relieverId)}</select>
+    ${deptFilterHtml}
+    <div class="form-group"><label class="form-label">Report owner (who submits the report)</label><select class="form-select" id="sch-owner">${scheduleUserOptionsHtml(assignableUsers, schedule.ownerId)}</select></div>
+    <div class="form-group"><label class="form-label">Reliever (backup owner if they go on leave)</label><select class="form-select" id="sch-reliever"><option value="">— Select a reliever —</option>${scheduleUserOptionsHtml(assignableUsers, schedule.relieverId)}</select>
       <div style="font-size:11px;color:var(--gray-500);margin-top:4px">If the owner marks themselves on leave, reminders and this report move to the reliever until the owner returns.</div>
     </div>
     <div class="form-group"><label class="form-label">Reviewers (who gets the insights)</label>
       <div id="reviewer-checkboxes" style="max-height:120px;overflow-y:auto;border:1.5px solid var(--gray-200);border-radius:var(--radius-sm);padding:8px">
-        ${allUsers.map(u => `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;cursor:pointer"><input type="checkbox" value="${u._id||u.id}" ${(schedule.reviewerIds||[]).includes(u._id||u.id)?'checked':''} style="cursor:pointer"> ${u.name} — ${u.role||''}</label>`).join('')}
+        ${scheduleReviewerCheckboxesHtml(assignableUsers, schedule.reviewerIds)}
       </div>
     </div>`;
   document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitEditSchedule('${id}')">Save changes</button>`;
@@ -4245,7 +4297,7 @@ async function submitEditSchedule(id) {
     relieverId: relieverSelect?.value || '',
     relieverName: relieverOpt?.dataset.name || '',
     relieverEmail: relieverOpt?.dataset.email || '',
-    reviewerIds, active: true
+    reviewerIds, active: true, department: ownerOpt?.dataset.department || USER?.department || ''
   };
   if (!body.title) { document.getElementById('modal-error').textContent = 'Report title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   if (!body.relieverId) { document.getElementById('modal-error').textContent = 'A reliever (backup) is required for every schedule'; document.getElementById('modal-error').style.display = 'block'; return; }
@@ -4345,12 +4397,10 @@ async function selectPrivacy(level) {
   const picker = document.getElementById('shared-people-picker');
   if (level === 'shared') {
     picker.style.display = 'block';
-    if (allUsers.length === 0) {
-      try { allUsers = await api('/api/admin/users'); } catch { allUsers = []; }
-    }
+    await loadAssignableUsers();
     picker.innerHTML = `
       <div style="border:1.5px solid var(--gray-200);border-radius:var(--radius-sm);padding:10px;max-height:140px;overflow-y:auto;background:var(--gray-50)">
-        ${allUsers.filter(u=>u.id!==USER?.id && u._id!==USER?.id).map(u => `
+        ${assignableUsers.filter(u=>u.id!==USER?.id && u._id!==USER?.id).map(u => `
           <label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px;cursor:pointer">
             <input type="checkbox" value="${u._id||u.id}" onchange="toggleSharedUser(this.value,this.checked)" style="cursor:pointer">
             ${u.name} <span style="color:var(--gray-400)">— ${u.role||''} · ${u.department||''}</span>
@@ -4379,7 +4429,7 @@ async function openVisibilityModal(recordId, currentVis) {
   document.getElementById('modal-title').textContent = 'Change visibility';
   document.getElementById('modal-sub').textContent = 'Control who can see this analysis.';
   document.getElementById('modal-error').style.display = 'none';
-  if (allUsers.length === 0) { try { allUsers = await api('/api/admin/users'); } catch { allUsers = []; } }
+  await loadAssignableUsers();
   document.getElementById('modal-body').innerHTML = `
     <div class="privacy-selector" id="modal-privacy-selector">
       <div class="privacy-option ${currentVis==='private'?'active':''}" onclick="setModalPrivacy(this,'private')">
@@ -4397,7 +4447,7 @@ async function openVisibilityModal(recordId, currentVis) {
     </div>
     <div id="modal-shared-picker" style="display:${currentVis==='shared'?'block':'none'}">
       <div style="border:1.5px solid var(--gray-200);border-radius:var(--radius-sm);padding:10px;max-height:140px;overflow-y:auto;background:var(--gray-50)">
-        ${allUsers.filter(u=>u.id!==USER?.id && u._id!==USER?.id).map(u => `
+        ${assignableUsers.filter(u=>u.id!==USER?.id && u._id!==USER?.id).map(u => `
           <label style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px;cursor:pointer">
             <input type="checkbox" value="${u._id||u.id}" class="modal-share-cb" style="cursor:pointer">
             ${u.name}
