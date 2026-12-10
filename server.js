@@ -1470,34 +1470,43 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
     // Department-scope the data itself: only a genuine (non-admin) executive sees
     // the whole organisation. Everyone else — including admin — sees their own
     // department plus any departments they currently hold an approved access grant for.
-    if (!isExec) {
-      const visibleDepts = await getVisibleDepartments(req.user);
-      allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
-    }
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    if (visibleDepts) allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
+
+    // Same date window, same department/assignee scoping, but against the weekly
+    // task planner — so "what they planned vs. what they actually got done" shows
+    // up on the same KPI row as their report timeliness.
+    let allTasks = await tasksDb.find({});
+    if (from) { const f = new Date(from); allTasks = allTasks.filter(t => taskFilterDate(t) >= f); }
+    if (to)   { const toDate = new Date(to); allTasks = allTasks.filter(t => taskFilterDate(t) < toDate); }
+    if (assigneeId) allTasks = allTasks.filter(t => t.ownerId === assigneeId);
+    if (visibleDepts) allTasks = allTasks.filter(t => visibleDepts.includes(t.department));
+    const tasksByOwner = {};
+    allTasks.forEach(t => { (tasksByOwner[t.ownerId] = tasksByOwner[t.ownerId] || []).push(t); });
+
     const byAssignee = {};
     const nowMs = Date.now();
-
-    allSubs.forEach(s => {
-      const key = s.submittedById || 'unknown';
-      if (!byAssignee[key]) {
-        byAssignee[key] = {
-          assigneeId: key,
-          name: s.submittedByName || 'Unknown',
-          department: s.department || '',
-          totalSubmissions: 0,
-          onTimeCount: 0,
-          lateCount: 0,
-          unknownDueCount: 0,
-          totalLateDays: 0,
-          reviewedCount: 0,
-          awaitingReviewCount: 0,
-          totalTurnaroundHours: 0,
-          scoreSum: 0,
-          scoreCount: 0,
+    const ensureRow = (id, name, department) => {
+      if (!byAssignee[id]) {
+        byAssignee[id] = {
+          assigneeId: id, name: name || 'Unknown', department: department || '',
+          totalSubmissions: 0, onTimeCount: 0, lateCount: 0, unknownDueCount: 0, totalLateDays: 0,
+          reviewedCount: 0, awaitingReviewCount: 0, totalTurnaroundHours: 0, scoreSum: 0, scoreCount: 0,
           oldestAwaitingHours: 0
         };
       }
-      const a = byAssignee[key];
+      return byAssignee[id];
+    };
+    // Seed a row for anyone who has tasks but no submissions in this window too,
+    // so a person who's only been planning their week still shows up.
+    Object.keys(tasksByOwner).forEach(ownerId => {
+      const t0 = tasksByOwner[ownerId][0];
+      ensureRow(ownerId, t0.ownerName, t0.department);
+    });
+
+    allSubs.forEach(s => {
+      const key = s.submittedById || 'unknown';
+      const a = ensureRow(key, s.submittedByName, s.department);
       a.totalSubmissions++;
 
       const createdAt = new Date(s.createdAt);
@@ -1542,7 +1551,17 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
         awaitingReviewCount: a.awaitingReviewCount,
         oldestAwaitingHours: +a.oldestAwaitingHours.toFixed(1),
         avgReviewTurnaroundHours: a.reviewedCount ? +(a.totalTurnaroundHours / a.reviewedCount).toFixed(1) : null,
-        avgScore: a.scoreCount ? +(a.scoreSum / a.scoreCount).toFixed(1) : null
+        avgScore: a.scoreCount ? +(a.scoreSum / a.scoreCount).toFixed(1) : null,
+        ...(() => {
+          const s = aggregateTaskSummaries(tasksByOwner[a.assigneeId] || []);
+          return {
+            tasksPlanned: s.planned,
+            tasksCompletedOnTime: s.doneOnTime,
+            tasksDelayed: s.delayed,
+            tasksPending: s.pending,
+            taskCompletionRate: s.completionRate
+          };
+        })()
       };
     }).sort((a,b) => b.totalSubmissions - a.totalSubmissions);
 
@@ -1568,16 +1587,30 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
     if (to)   { const t = new Date(to);   allSubs = allSubs.filter(s => new Date(s.createdAt) < t); }
     if (assigneeId) allSubs = allSubs.filter(s => s.submittedById === assigneeId);
 
-    if (!isExec) {
-      const visibleDepts = await getVisibleDepartments(req.user);
-      allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
-    }
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    if (visibleDepts) allSubs = allSubs.filter(s => visibleDepts.includes(s.department));
 
     if (allSubs.length === 0) return res.json({ granularity: 'month', buckets: [] });
 
     allSubs.sort((a,b) => new Date(a.createdAt) - new Date(b.createdAt));
     const spanDays = (new Date(allSubs[allSubs.length-1].createdAt) - new Date(allSubs[0].createdAt)) / 86400000;
     const granularity = spanDays <= 60 ? 'week' : 'month';
+
+    // Same window/scope, bucketed the same way, so each point on the trend can
+    // carry a task-completion rate alongside on-time rate and accuracy score.
+    let allTasks = await tasksDb.find({});
+    if (from) { const f = new Date(from); allTasks = allTasks.filter(t => taskFilterDate(t) >= f); }
+    if (to)   { const toDate = new Date(to); allTasks = allTasks.filter(t => taskFilterDate(t) < toDate); }
+    if (assigneeId) allTasks = allTasks.filter(t => t.ownerId === assigneeId);
+    if (visibleDepts) allTasks = allTasks.filter(t => visibleDepts.includes(t.department));
+    const taskBucketGroups = {};
+    allTasks.forEach(t => {
+      const key = granularity === 'week' ? t.weekKey : (() => {
+        const d = taskFilterDate(t);
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+      })();
+      (taskBucketGroups[key] = taskBucketGroups[key] || []).push(t);
+    });
 
     const buckets = {};
     allSubs.forEach(s => {
@@ -1603,10 +1636,13 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
 
     const result = Object.values(buckets).sort((a,b) => a.key.localeCompare(b.key)).map(b => {
       const rated = b.onTimeCount + b.lateCount;
+      const taskGroup = taskBucketGroups[b.key] || [];
+      const taskSummary = granularity === 'week' ? weekTaskSummary(taskGroup, b.key) : aggregateTaskSummaries(taskGroup);
       return {
         key: b.key, label: b.label, totalSubmissions: b.total,
         onTimeRate: rated ? Math.round((b.onTimeCount / rated) * 100) : null,
-        avgScore: b.scoreCount ? +(b.scoreSum / b.scoreCount).toFixed(1) : null
+        avgScore: b.scoreCount ? +(b.scoreSum / b.scoreCount).toFixed(1) : null,
+        taskCompletionRate: taskSummary.completionRate
       };
     });
     res.json({ granularity, buckets: result });
@@ -1648,6 +1684,72 @@ function getIsoWeekInfo(date) {
   return { year: d.getUTCFullYear(), week, startLabel: fmt(monday), endLabel: fmt(sunday) };
 }
 
+// weekKey ("YYYY-Www") for a given date, using the same ISO week numbering as
+// getIsoWeekInfo above, so a task's planned date and its KPI week always agree.
+function weekKeyForDate(date) {
+  const { year, week } = getIsoWeekInfo(date);
+  return `${year}-W${String(week).padStart(2,'0')}`;
+}
+
+// The reverse of weekKeyForDate: given "YYYY-Www", the Monday 00:00 and Sunday
+// 23:59:59.999 that week spans (local time) — needed to tell whether a task was
+// completed within its own planned week or only caught up later.
+function isoWeekRange(weekKey) {
+  const [yStr, wStr] = String(weekKey).split('-W');
+  const year = Number(yStr), week = Number(wStr);
+  const jan4 = new Date(year, 0, 4);
+  const jan4Day = jan4.getDay() || 7;
+  const week1Monday = new Date(jan4);
+  week1Monday.setDate(jan4.getDate() - jan4Day + 1);
+  const start = new Date(week1Monday);
+  start.setDate(week1Monday.getDate() + (week - 1) * 7);
+  start.setHours(0,0,0,0);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  end.setHours(23,59,59,999);
+  return { start, end };
+}
+
+// The date a task counts against for date-range filtering: its planned date when
+// set, otherwise the Monday of its planned week (for older tasks created before
+// per-day planning existed).
+function taskFilterDate(t) {
+  if (t.plannedDate) return new Date(t.plannedDate + 'T00:00:00');
+  return isoWeekRange(t.weekKey).start;
+}
+
+// The weekly task-completion summary a KPI cares about: a task is only "on time"
+// if it was marked done within its own planned week. A task finished later, in a
+// different week, is never retroactively counted as on-time for the week it was
+// planned for — it's either still "pending" (this week hasn't ended yet) or
+// "delayed" (its week is over and it still wasn't done in time).
+function weekTaskSummary(tasks, weekKey) {
+  const { end } = isoWeekRange(weekKey);
+  const weekHasEnded = end.getTime() < Date.now();
+  let planned = 0, doneOnTime = 0, delayed = 0, pending = 0;
+  tasks.forEach(t => {
+    if (t.weekKey !== weekKey) return;
+    planned++;
+    const completedOnTime = t.status === 'done' && t.completedAt && new Date(t.completedAt).getTime() <= end.getTime();
+    if (completedOnTime) { doneOnTime++; return; }
+    if (weekHasEnded) delayed++; else pending++;
+  });
+  return { weekKey, planned, doneOnTime, delayed, pending, completionRate: planned ? Math.round((doneOnTime / planned) * 100) : null };
+}
+
+// Aggregates weekTaskSummary across every distinct week present in `tasks` —
+// used wherever a KPI needs one completion-rate number for a whole date range
+// rather than a single week.
+function aggregateTaskSummaries(tasks) {
+  const weekKeys = Array.from(new Set(tasks.map(t => t.weekKey)));
+  let planned = 0, doneOnTime = 0, delayed = 0, pending = 0;
+  weekKeys.forEach(wk => {
+    const s = weekTaskSummary(tasks, wk);
+    planned += s.planned; doneOnTime += s.doneOnTime; delayed += s.delayed; pending += s.pending;
+  });
+  return { planned, doneOnTime, delayed, pending, completionRate: planned ? Math.round((doneOnTime / planned) * 100) : null };
+}
+
 // ── Weekly task planner (Jira-style: To Do / In Progress / Done) ──────────────
 // Freeform personal tasks, one board per ISO week (Mon–Sun), owned by whoever
 // created them. A manager (or above) can see a read-only summary of what their
@@ -1656,24 +1758,55 @@ function getIsoWeekInfo(date) {
 const TASK_STATUSES = ['todo', 'in_progress', 'done'];
 
 function currentWeekKey() {
-  const { year, week } = getIsoWeekInfo(new Date());
-  return `${year}-W${String(week).padStart(2,'0')}`;
+  return weekKeyForDate(new Date());
 }
 
-// Create a task on my own board.
+// Create a task — on my own board by default, or (manager level and above only)
+// on a team member's board, so planning work can be assigned rather than only
+// self-added. A specific plannedDate pins the task to one day and its week is
+// derived from it; without one it falls back to an explicit weekKey or "this week".
 app.post('/api/tasks', auth, async (req,res) => {
   try {
-    const { title, description, weekKey, status } = req.body || {};
+    const { title, description, weekKey, status, plannedDate, ownerId } = req.body || {};
     if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
     const st = TASK_STATUSES.includes(status) ? status : 'todo';
+
+    let ownerIdVal = req.user.id, ownerNameVal = req.user.name, ownerDeptVal = req.user.department;
+    let assignedById = null, assignedByName = null;
+    if (ownerId && ownerId !== req.user.id) {
+      const isExec = isRealExec(req.user);
+      const isSenior = ['senior','manager'].includes(req.user.accessLevel);
+      const isAdmin = req.user.role === 'admin';
+      if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Only a manager (or above) can assign a task to someone else' });
+      const targetUser = await db.findOne({ _id: ownerId }, { password: 0 });
+      if (!targetUser) return res.status(404).json({ error: 'That person was not found' });
+      if (!isExec) {
+        const visibleDepts = await getVisibleDepartments(req.user);
+        if (!visibleDepts.includes(targetUser.department)) {
+          return res.status(403).json({ error: 'You can only assign tasks to people in a department you can see' });
+        }
+      }
+      ownerIdVal = targetUser._id; ownerNameVal = targetUser.name; ownerDeptVal = targetUser.department;
+      assignedById = req.user.id; assignedByName = req.user.name;
+    }
+
+    const plannedDateVal = plannedDate || null;
+    const derivedWeekKey = plannedDateVal
+      ? weekKeyForDate(new Date(plannedDateVal + 'T00:00:00'))
+      : (weekKey || currentWeekKey());
+
     const task = {
-      ownerId: req.user.id,
-      ownerName: req.user.name,
-      department: req.user.department,
+      ownerId: ownerIdVal,
+      ownerName: ownerNameVal,
+      department: ownerDeptVal,
       title: title.trim(),
       description: description || '',
-      weekKey: weekKey || currentWeekKey(),
+      plannedDate: plannedDateVal,
+      weekKey: derivedWeekKey,
       status: st,
+      assignedById,
+      assignedByName,
+      completedAt: st === 'done' ? new Date() : null,
       createdAt: new Date(),
       updatedAt: new Date()
     };
@@ -1697,7 +1830,7 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
     const task = await tasksDb.findOne({ _id: req.params.id });
     if (!task) return res.status(404).json({ error: 'Not found' });
     if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only edit your own tasks' });
-    const { title, description, status, weekKey } = req.body || {};
+    const { title, description, status, weekKey, plannedDate } = req.body || {};
     const update = { updatedAt: new Date() };
     if (title !== undefined) {
       if (!title.trim()) return res.status(400).json({ error: 'Title cannot be empty' });
@@ -1707,8 +1840,19 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
     if (status !== undefined) {
       if (!TASK_STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
       update.status = status;
+      // completedAt is what the weekly KPI checks against the planned week's end —
+      // record it the moment a task is actually marked done, and clear it if the
+      // task is reopened, so a flip back to "in progress" can't leave a stale
+      // completion time behind.
+      if (status === 'done' && task.status !== 'done') update.completedAt = new Date();
+      if (status !== 'done') update.completedAt = null;
     }
-    if (weekKey !== undefined) update.weekKey = weekKey;
+    if (plannedDate !== undefined) {
+      update.plannedDate = plannedDate || null;
+      update.weekKey = plannedDate ? weekKeyForDate(new Date(plannedDate + 'T00:00:00')) : (weekKey || task.weekKey);
+    } else if (weekKey !== undefined) {
+      update.weekKey = weekKey;
+    }
     await tasksDb.update({ _id: req.params.id }, { $set: update });
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1746,21 +1890,31 @@ app.get('/api/tasks/team', auth, async (req,res) => {
     if (req.query.userId) {
       if (!teamIds.includes(req.query.userId)) return res.status(403).json({ error: 'That person is not in a department you can see' });
       const tasks = await tasksDb.find({ ownerId: req.query.userId, weekKey }).sort({ createdAt: 1 });
-      return res.json({ userId: req.query.userId, weekKey, tasks: tasks.map(t => ({ ...t, id: t._id })) });
+      const summary = weekTaskSummary(tasks, weekKey);
+      return res.json({ userId: req.query.userId, weekKey, tasks: tasks.map(t => ({ ...t, id: t._id })), summary });
     }
 
     const allTasks = await tasksDb.find({ ownerId: { $in: teamIds }, weekKey });
     const byUser = {};
     teamUsers.forEach(u => {
-      byUser[u._id] = { userId: u._id, name: u.name, department: u.department, todo: 0, in_progress: 0, done: 0, total: 0 };
+      byUser[u._id] = { userId: u._id, name: u.name, department: u.department, todo: 0, in_progress: 0, done: 0, total: 0, tasks: [] };
     });
     allTasks.forEach(t => {
       const row = byUser[t.ownerId];
       if (!row) return;
       row[t.status] = (row[t.status] || 0) + 1;
       row.total++;
+      row.tasks.push(t);
     });
-    res.json({ weekKey, members: Object.values(byUser).sort((a,b) => a.name.localeCompare(b.name)) });
+    const members = Object.values(byUser).map(row => {
+      const summary = weekTaskSummary(row.tasks, weekKey);
+      return {
+        userId: row.userId, name: row.name, department: row.department,
+        todo: row.todo, in_progress: row.in_progress, done: row.done, total: row.total,
+        completionRate: summary.completionRate, delayed: summary.delayed, pending: summary.pending
+      };
+    }).sort((a,b) => a.name.localeCompare(b.name));
+    res.json({ weekKey, members });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1825,7 +1979,20 @@ app.get('/api/kpis/mine', auth, async (req,res) => {
       awaitingReviewCount: reports.filter(r => !r.reviewedAt && r.reviewStatus !== 'closed').length
     };
 
-    res.json({ overall, reports, byWeek, byMonth });
+    // My own weekly task-planning record: every week I've planned tasks for, what
+    // fraction actually got marked done within that same week. A task finished
+    // late (after its week ended) stays counted against the week it was planned
+    // for — it never retroactively fixes that week's rate, even once it's done.
+    const myTasks = await tasksDb.find({ ownerId: req.user.id });
+    const myWeekKeys = Array.from(new Set(myTasks.map(t => t.weekKey))).sort().reverse();
+    const tasksByWeek = myWeekKeys.map(wk => {
+      const range = isoWeekRange(wk);
+      const summary = weekTaskSummary(myTasks, wk);
+      return { ...summary, startLabel: range.start.toLocaleDateString('en-GB',{day:'2-digit',month:'short'}), endLabel: range.end.toLocaleDateString('en-GB',{day:'2-digit',month:'short'}) };
+    });
+    const overallTasks = aggregateTaskSummaries(myTasks);
+
+    res.json({ overall, reports, byWeek, byMonth, overallTasks, tasksByWeek });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
