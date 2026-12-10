@@ -672,6 +672,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <button class="nav-item" onclick="gotoView('schedules')"><span class="nav-icon">📅</span>Report Schedules</button>
           <button class="nav-item" onclick="gotoView('myreports')"><span class="nav-icon">📤</span>My Reports <span id="pending-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" onclick="gotoView('myteam')"><span class="nav-icon">👥</span>My Team</button>
+          <button class="nav-item" onclick="gotoView('profile')"><span class="nav-icon">🪪</span>My Profile</button>
           <button class="nav-item" onclick="gotoView('mykpis')"><span class="nav-icon">🏅</span>My Ratings & KPIs</button>
           <button class="nav-item" onclick="gotoView('workflows')"><span class="nav-icon">🔄</span>Submissions <span id="review-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-kpis" onclick="gotoView('kpis')"><span class="nav-icon">📊</span>Assignee KPIs</button>
@@ -688,7 +689,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
       </div>
     </div>
     <div class="sidebar-footer">
-      <div class="user-chip">
+      <div class="user-chip" onclick="gotoView('profile')" style="cursor:pointer" title="View my profile">
         <div class="user-avatar" id="sb-avatar">U</div>
         <div><div class="user-name" id="sb-name">User</div><div class="user-role-label" id="sb-role">—</div></div>
       </div>
@@ -1307,6 +1308,14 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div id="myteam-list"></div>
       </div>
 
+      <div id="view-profile" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-title">🪪 My Profile</div>
+          <div style="font-size:12px;color:var(--gray-600);line-height:1.6">Your account exactly as the system sees it right now — this is the department and access level every permission check in the app uses for you.</div>
+        </div>
+        <div id="profile-content"></div>
+      </div>
+
       <div id="view-tasks" style="display:none">
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -1581,7 +1590,8 @@ const PAGE_META={dashboard:{title:'Home',sub:'Company-wide performance overview'
     mykpis:{title:'My Ratings & KPIs',sub:'Your submission timeliness and reviewer scores, by report, week and month'},
     tasks:{title:'Task Planner',sub:'Plan your week · To Do · In Progress · Done'},
     access:{title:'Access Requests',sub:'Request or approve temporary cross-department access'},
-    deletions:{title:'Deletion Requests',sub:'Approve or track deletions that need manager sign-off'}};
+    deletions:{title:'Deletion Requests',sub:'Approve or track deletions that need manager sign-off'},
+    profile:{title:'My Profile',sub:'Your account details, exactly as the system sees them'}};
 
 // ── API helper ────────────────────────────────────────────────────────────────
 async function api(endpoint, method='GET', body=null) {
@@ -1949,7 +1959,7 @@ function gotoView(v, fromBack){
   currentViewName = v;
   updateBackButtonState();
   ensureNavSectionOpen(v);
-  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','workflows','kpis','mykpis','tasks','access','deletions'];
+  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','profile','workflows','kpis','mykpis','tasks','access','deletions'];
   ALL_VIEWS.forEach(id=>{
     const el=document.getElementById('view-'+id);
     if(el) el.style.display=(id===v?'block':'none');
@@ -1957,7 +1967,7 @@ function gotoView(v, fromBack){
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(el=>{
     const t=el.textContent.toLowerCase();
-    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'));
+    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'))||(v==='profile'&&t.includes('my profile'));
     if(matches) el.classList.add('active');
   });
   const m=PAGE_META[v]||{title:v,sub:''};
@@ -1979,6 +1989,7 @@ function gotoView(v, fromBack){
   if(v==='tasks')loadTasksView();
   if(v==='access')loadAccessView();
   if(v==='deletions')loadDeletionsView();
+  if(v==='profile')loadProfile();
 }
 
 // Pops the last view off the history stack and returns to it. Hidden/no-op
@@ -4615,6 +4626,50 @@ async function loadMyTeam() {
       <div style="font-size:11px;color:var(--gray-400);margin-top:8px">${isExecOrAdmin ? 'To add, edit or deactivate someone, use Administration.' : 'This is a read-only view — ask your admin for changes to anyone’s account.'}</div>`;
   } catch(e) {
     document.getElementById('myteam-list').innerHTML = `<div style="text-align:center;padding:40px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
+// ── My Profile ────────────────────────────────────────────────────────────────
+// Shows a person exactly what the system currently has on file for them — the
+// same department/role/accessLevel every permission and visibility check in the
+// app actually uses, pulled fresh from the server rather than from whatever was
+// true when they last logged in. If something here looks wrong (wrong
+// department, wrong role), that's the fact to report — it's not a display quirk.
+async function loadProfile() {
+  const el = document.getElementById('profile-content');
+  el.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading your profile...</div>';
+  try {
+    const me = await api('/api/users/me');
+    const levelLabel = me.accessLevel ? me.accessLevel.charAt(0).toUpperCase()+me.accessLevel.slice(1) : '—';
+    const initials = (me.name||'U').split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
+    const row = (label, value) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--gray-100)">
+        <div style="font-size:12px;color:var(--gray-500);font-weight:600">${label}</div>
+        <div style="font-size:13px;color:var(--navy);font-weight:700;text-align:right">${value}</div>
+      </div>`;
+    el.innerHTML = `
+      <div class="card" style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:14px">
+          <div class="user-avatar" style="width:52px;height:52px;font-size:18px">${initials}</div>
+          <div>
+            <div style="font-size:16px;font-weight:800;color:var(--navy)">${escapeHtml(me.name||'')}</div>
+            <div style="font-size:12.5px;color:var(--gray-600)">${escapeHtml(me.email||'')}</div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        ${row('Role', escapeHtml(me.role||'—'))}
+        ${row('Access level', escapeHtml(levelLabel))}
+        ${row('Department', escapeHtml(me.department||'—'))}
+        ${row('Organisation', escapeHtml(me.org||'—'))}
+        ${row('Status', me.active ? '<span style="color:var(--green)">● Active</span>' : '<span style="color:var(--red)">● Disabled</span>')}
+        ${me.onLeave ? row('Leave status', '<span style="color:#D97706">🌴 On leave</span>') : ''}
+        ${row('Member since', me.createdAt ? new Date(me.createdAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—')}
+        ${row('Last login', me.lastLogin ? new Date(me.lastLogin).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '—')}
+      </div>
+      <div style="font-size:11px;color:var(--gray-400);margin-top:8px">If your role, access level or department look wrong here, ask your admin to correct it in Administration — the change takes effect on your very next action, no re-login needed.</div>`;
+  } catch(e) {
+    el.innerHTML = `<div style="text-align:center;padding:40px;color:var(--red);font-size:13px">${e.message}</div>`;
   }
 }
 
