@@ -226,6 +226,16 @@ function passwordResetEmail(name, email, newPassword) {
     <a href="${APP_URL}" class="btn">Sign in to SARE Analytics →</a>`);
 }
 
+function otpEmail(name, code) {
+  return emailBase(`
+    <div class="greeting">Your sign-in code 🔐</div>
+    <p class="text">Hi ${name}, use the code below to finish signing in to SARE. It expires in 10 minutes.</p>
+    <div class="cred-box" style="text-align:center">
+      <div style="font-size:34px;font-weight:800;letter-spacing:10px;color:#0B1929;padding:6px 0 2px">${code}</div>
+    </div>
+    <div class="notice">🔒 If you didn't try to sign in, you can safely ignore this email — your account is still secure.</div>`);
+}
+
 function accountStatusEmail(name, active) {
   return emailBase(`
     <div class="greeting">Account ${active ? 'activated' : 'disabled'} — ${name}</div>
@@ -354,20 +364,99 @@ function adminOnly(req, res, next) {
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
+// ── Login OTP (email-based two-factor) ────────────────────────────────────────
+// In-memory is deliberate: codes are short-lived (10 min) and low-value, so there's
+// no reason to risk them joining the same NeDB corruption-threshold story as the
+// real data files. A server restart just invalidates pending codes — the user asks
+// again, nothing is lost.
+const pendingOtps = new Map(); // key: lowercased email -> { code, userId, expiresAt, attempts, lastSentAt }
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+function generateOtp() { return String(Math.floor(100000 + Math.random() * 900000)); }
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of pendingOtps) { if (now > entry.expiresAt) pendingOtps.delete(key); }
+}, 5 * 60 * 1000);
+
+function signUserToken(user) {
+  return jwt.sign(
+    { id:user._id, email:user.email, name:user.name, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org },
+    JWT_SECRET, { expiresIn:'7d' }
+  );
+}
+function publicUser(user) {
+  return { id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave };
+}
+
 app.post('/api/auth/login', async (req,res) => {
   try {
     const { email, password } = req.body;
     const user = await db.findOne({ email:{ $regex:new RegExp(`^${email}$`,'i') } });
+    // NOTE: deliberately NOT 401 here — the frontend's api() helper treats any 401
+    // as "your session expired" and force-redirects to the login screen with that
+    // toast, which previously meant a simple wrong-password typo showed a confusing
+    // "session expired" message instead of "Invalid email or password".
     if (!user || !bcrypt.compareSync(password, user.password))
-      return res.status(401).json({ error:'Invalid email or password' });
+      return res.status(400).json({ error:'Invalid email or password' });
     if (!user.active)
       return res.status(403).json({ error:'Account disabled. Contact your admin.' });
-    const token = jwt.sign(
-      { id:user._id, email:user.email, name:user.name, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org },
-      JWT_SECRET, { expiresIn:'7d' }
-    );
+
+    // If email isn't configured on this deployment, there is no way to deliver a
+    // code — fall back to direct login rather than locking every user out (this is
+    // exactly the kind of silent email misconfiguration that already happened once).
+    if (!resend) {
+      await db.update({ _id:user._id }, { $set:{ lastLogin:new Date() } });
+      return res.json({ token: signUserToken(user), user: publicUser(user) });
+    }
+
+    const key = user.email.toLowerCase();
+    const code = generateOtp();
+    pendingOtps.set(key, { code, userId:user._id, expiresAt: Date.now()+OTP_TTL_MS, attempts:0, lastSentAt: Date.now() });
+    const emailResult = await sendEmail(user.email, 'Your SARE sign-in code', otpEmail(user.name, code));
+    const emailStatus = emailResult.skipped ? 'skipped' : emailResult.error ? 'failed' : 'sent';
+    res.json({ otpRequired:true, email:user.email, emailStatus });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.post('/api/auth/verify-otp', async (req,res) => {
+  try {
+    const { email, otp } = req.body;
+    if (!email || !otp) return res.status(400).json({ error:'Email and code are required' });
+    const key = String(email).toLowerCase();
+    const entry = pendingOtps.get(key);
+    if (!entry) return res.status(400).json({ error:'No pending sign-in for this email — please sign in again' });
+    if (Date.now() > entry.expiresAt) { pendingOtps.delete(key); return res.status(400).json({ error:'That code has expired — please sign in again' }); }
+    if (entry.attempts >= OTP_MAX_ATTEMPTS) { pendingOtps.delete(key); return res.status(400).json({ error:'Too many incorrect attempts — please sign in again' }); }
+    if (String(otp).trim() !== entry.code) {
+      entry.attempts++;
+      return res.status(400).json({ error:'Incorrect code — please try again' });
+    }
+    pendingOtps.delete(key);
+    const user = await db.findOne({ _id: entry.userId });
+    if (!user) return res.status(404).json({ error:'Account no longer exists' });
+    if (!user.active) return res.status(403).json({ error:'Account disabled. Contact your admin.' });
     await db.update({ _id:user._id }, { $set:{ lastLogin:new Date() } });
-    res.json({ token, user:{ id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave } });
+    res.json({ token: signUserToken(user), user: publicUser(user) });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.post('/api/auth/resend-otp', async (req,res) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error:'Email required' });
+    const key = String(email).toLowerCase();
+    const entry = pendingOtps.get(key);
+    if (!entry) return res.status(400).json({ error:'No pending sign-in for this email — please sign in again' });
+    if (Date.now() - entry.lastSentAt < OTP_RESEND_COOLDOWN_MS)
+      return res.status(429).json({ error:'Please wait a few seconds before requesting another code' });
+    const user = await db.findOne({ _id: entry.userId });
+    if (!user) return res.status(404).json({ error:'Account no longer exists' });
+    const code = generateOtp();
+    entry.code = code; entry.expiresAt = Date.now()+OTP_TTL_MS; entry.attempts = 0; entry.lastSentAt = Date.now();
+    const emailResult = await sendEmail(user.email, 'Your SARE sign-in code', otpEmail(user.name, code));
+    const emailStatus = emailResult.skipped ? 'skipped' : emailResult.error ? 'failed' : 'sent';
+    res.json({ success:true, emailStatus });
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
@@ -1280,10 +1369,12 @@ setTimeout(checkDueReminders, 30000);
 setInterval(checkDueReminders, 6*60*60*1000);
 
 app.get('/api/health', (req,res) => res.json({ status:'ok', version:'9.0.0', emailEnabled:!!resend, aiEnabled:!!process.env.ANTHROPIC_API_KEY, features:['history','scheduling','query','jsonrepair'] }));
-// NOTE: '*' (not '/{*path}') is the correct Express 4 catch-all wildcard syntax.
-// '/{*path}' is Express 5 / path-to-regexp v7+ syntax; on Express 4 it silently
-// registers but never matches a nested path, so a hard refresh on any route other
-// than '/' would 404 instead of loading the SPA.
-app.get('*', (req,res) => res.sendFile(path.join(__dirname,'public','index.html')));
+// NOTE: a bare string catch-all ('*' or '/{*path}') is version-specific — '*' alone
+// throws at startup on Express 5 (path-to-regexp v7+ requires a named wildcard like
+// '/*splat'), while '/{*path}' is that Express 5 syntax and silently never matches on
+// Express 4. A raw RegExp bypasses string-pattern parsing entirely and has matched
+// every path identically on both Express 4 and 5 since Express 3 — verified against
+// both versions directly rather than assumed.
+app.get(/.*/, (req,res) => res.sendFile(path.join(__dirname,'public','index.html')));
 
 app.listen(PORT, () => console.log(`SARE Analytics v8 running on http://localhost:${PORT}`));
