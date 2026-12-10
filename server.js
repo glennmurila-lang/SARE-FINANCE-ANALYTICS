@@ -1918,6 +1918,64 @@ app.get('/api/tasks/team', auth, async (req,res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// Task-completion trend over time, for the Task Planner's own chart — either my
+// own history (any authenticated user) or the combined history of everyone I can
+// see (manager level and above, scoped the same way as /api/tasks/team). Buckets
+// by week or month; when no granularity is given it's picked automatically from
+// how wide the selected window is, same approach as /api/kpis/trend. The "no
+// retroactive fix" rule still applies here via weekTaskSummary/aggregateTaskSummaries.
+app.get('/api/tasks/trend', auth, async (req, res) => {
+  try {
+    const scope = req.query.scope === 'team' ? 'team' : 'mine';
+    let ownerIds;
+    if (scope === 'team') {
+      const isExec = isRealExec(req.user);
+      const isSenior = ['senior','manager'].includes(req.user.accessLevel);
+      const isAdmin = req.user.role === 'admin';
+      if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
+      const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+      const teamUsers = await db.find(visibleDepts ? { department: { $in: visibleDepts } } : {}, { password: 0 });
+      ownerIds = teamUsers.map(u => u._id);
+    } else {
+      ownerIds = [req.user.id];
+    }
+
+    const { from, to } = req.query;
+    let tasks = ownerIds.length ? await tasksDb.find({ ownerId: { $in: ownerIds } }) : [];
+    if (from) { const f = new Date(from); tasks = tasks.filter(t => taskFilterDate(t) >= f); }
+    if (to)   { const toDate = new Date(to); tasks = tasks.filter(t => taskFilterDate(t) < toDate); }
+
+    let granularity = req.query.granularity === 'week' || req.query.granularity === 'month' ? req.query.granularity : null;
+    if (tasks.length === 0) return res.json({ granularity: granularity || 'week', scope, buckets: [] });
+    if (!granularity) {
+      const dates = tasks.map(t => taskFilterDate(t).getTime());
+      const spanDays = (Math.max(...dates) - Math.min(...dates)) / 86400000;
+      granularity = spanDays <= 60 ? 'week' : 'month';
+    }
+
+    const groups = {};
+    tasks.forEach(t => {
+      let key, label;
+      if (granularity === 'week') {
+        key = t.weekKey;
+        label = isoWeekRange(t.weekKey).start.toLocaleDateString('en-GB', { day:'2-digit', month:'short' });
+      } else {
+        const d = taskFilterDate(t);
+        key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+        label = d.toLocaleDateString('en-GB', { month:'short', year:'numeric' });
+      }
+      (groups[key] = groups[key] || { key, label, tasks: [] }).tasks.push(t);
+    });
+
+    const buckets = Object.values(groups).sort((a,b) => a.key.localeCompare(b.key)).map(g => {
+      const summary = granularity === 'week' ? weekTaskSummary(g.tasks, g.key) : aggregateTaskSummaries(g.tasks);
+      return { key: g.key, label: g.label, planned: summary.planned, doneOnTime: summary.doneOnTime, delayed: summary.delayed, pending: summary.pending, completionRate: summary.completionRate };
+    });
+
+    res.json({ granularity, scope, buckets });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── My own KPIs (any authenticated user, own data only) ────────────────────────
 app.get('/api/kpis/mine', auth, async (req,res) => {
   try {
