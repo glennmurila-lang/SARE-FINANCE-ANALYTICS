@@ -565,12 +565,19 @@ app.get('/api/team/count', auth, async (req,res) => {
   try {
     const isAdmin = req.user.role === 'admin';
     const isExec = req.user.accessLevel === 'executive';
-    const users = (isAdmin || isExec)
+    const isOrgWide = isAdmin || isExec;
+    const users = isOrgWide
       ? await db.find({})
       : await db.find({ department: req.user.department });
+    // The org-wide, by-department breakdown is for executives/admins only — a manager
+    // or analyst only gets their own department's headcount, never every department's.
     const byDepartment = {};
-    (await db.find({})).forEach(u => { byDepartment[u.department] = (byDepartment[u.department]||0) + 1; });
-    res.json({ count: users.length, scope: (isAdmin || isExec) ? 'organisation' : 'department', byDepartment });
+    if (isOrgWide) {
+      (await db.find({})).forEach(u => { byDepartment[u.department] = (byDepartment[u.department]||0) + 1; });
+    } else {
+      byDepartment[req.user.department] = users.length;
+    }
+    res.json({ count: users.length, scope: isOrgWide ? 'organisation' : 'department', byDepartment });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1285,7 +1292,12 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
     const isSenior = ['senior','manager'].includes(req.user.accessLevel);
     if (!isAdmin && !isExec && !isSenior) return res.status(403).json({ error: 'Manager level or above required' });
 
-    const allSubs = await submissionsDb.find({});
+    // Optional time window — a specific calendar month, or a custom from/to range —
+    // so KPIs can be looked at for a period instead of always being all-time.
+    const { from, to } = req.query;
+    let allSubs = await submissionsDb.find({});
+    if (from) { const f = new Date(from); allSubs = allSubs.filter(s => new Date(s.createdAt) >= f); }
+    if (to)   { const t = new Date(to);   allSubs = allSubs.filter(s => new Date(s.createdAt) < t); }
     const byAssignee = {};
     const nowMs = Date.now();
 
