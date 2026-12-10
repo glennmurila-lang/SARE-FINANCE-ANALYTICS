@@ -288,6 +288,19 @@ function relieverReminderEmail(relieverName, title, ownerName, dueDate, reportTy
     <div class="notice">📎 This will count toward your own KPIs while you're covering.</div>`);
 }
 
+function offboardTransferEmail(replacementName, exitedName, ownerCount, relieverCount, reviewerCount) {
+  const parts = [];
+  if (ownerCount) parts.push(`<div class="cred-row"><span class="cred-label">Now owner of</span><span class="cred-value">${ownerCount} report${ownerCount===1?'':'s'}</span></div>`);
+  if (relieverCount) parts.push(`<div class="cred-row"><span class="cred-label">Now reliever for</span><span class="cred-value">${relieverCount} report${relieverCount===1?'':'s'}</span></div>`);
+  if (reviewerCount) parts.push(`<div class="cred-row"><span class="cred-label">Now a reviewer on</span><span class="cred-value">${reviewerCount} report${reviewerCount===1?'':'s'}</span></div>`);
+  return emailBase(`
+    <div class="greeting">Reports reassigned to you 🔄</div>
+    <p class="text">Hi ${replacementName}, <strong>${exitedName}</strong> has left the team, and their report schedules have been moved to you.</p>
+    <div class="cred-box">${parts.join('')}</div>
+    <a href="${APP_URL}" class="btn">View your reports →</a>
+    <div class="notice">📎 Log in to SARE Analytics and check "My Reports" / "Report Schedules" for the full list and upcoming due dates.</div>`);
+}
+
 function submissionNotificationEmail(reviewerName, reportTitle, submitterName, submissionId, reportType) {
   const typeLabels = { financial:'Financial Report', management:'Management Accounts', board:'Board Report', audit:'Audit Report', dashboard:'Dashboard Report', investor:'Investor Brief' };
   return emailBase(`
@@ -648,6 +661,99 @@ app.get('/api/dept/members', auth, async (req,res) => {
     const users = await db.find(query, { password:0 });
     res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, active:u.active, lastLogin:u.lastLogin })));
   } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+// ── Mark someone as exited and move their report schedules to a replacement ───
+// Same scoping as schedule assignment: a manager (or above) can only do this within
+// their own department; executives/admins can do it across departments. The
+// replacement must always be in the same department as the person leaving, since
+// that's whose work they're inheriting.
+app.post('/api/dept/offboard', auth, async (req,res) => {
+  try {
+    const isAdminOrExec = req.user.role === 'admin' || req.user.accessLevel === 'executive';
+    const allowed = isAdminOrExec || ['executive','senior','manager'].includes(req.user.accessLevel);
+    if (!allowed) return res.status(403).json({ error: 'Manager role or above required to offboard a team member' });
+
+    const { userId, replacementId } = req.body;
+    if (!userId || !replacementId) return res.status(400).json({ error: 'Both the exiting user and a replacement are required' });
+    if (userId === replacementId) return res.status(400).json({ error: 'The replacement must be a different person from the one exiting' });
+
+    const exitingUser = await db.findOne({ _id: userId }, { password:0 });
+    if (!exitingUser) return res.status(404).json({ error: 'User not found' });
+    if (!isAdminOrExec && exitingUser.department !== req.user.department)
+      return res.status(403).json({ error: 'You can only offboard people within your own department' });
+
+    const replacementUser = await db.findOne({ _id: replacementId }, { password:0 });
+    if (!replacementUser) return res.status(404).json({ error: 'Replacement user not found' });
+    if (replacementUser.department !== exitingUser.department)
+      return res.status(400).json({ error: 'The replacement must be in the same department as the person exiting' });
+    if (replacementUser.active === false)
+      return res.status(400).json({ error: 'The replacement must be an active user' });
+
+    // Deactivate the exiting user. Their historical submissions, notes and past report
+    // ownership are left alone — only their account access and live assignments change.
+    await db.update({ _id: userId }, { $set: {
+      active: false, exitedAt: new Date(), exitedBy: req.user.id, exitedByName: req.user.name, replacedBy: replacementId
+    } });
+    await sendEmail(exitingUser.email, 'Your SARE Analytics account has been disabled', accountStatusEmail(exitingUser.name, false));
+
+    // Move every live schedule where this person was the owner, the reliever, or a
+    // reviewer over to the replacement, so nothing is left pointing at someone who can
+    // no longer act on it.
+    const owned = await schedulesDb.find({ ownerId: userId });
+    for (const s of owned) {
+      await schedulesDb.update({ _id: s._id }, { $set: {
+        ownerId: replacementId, ownerName: replacementUser.name, ownerEmail: replacementUser.email
+      } });
+    }
+    const relieved = await schedulesDb.find({ relieverId: userId });
+    for (const s of relieved) {
+      await schedulesDb.update({ _id: s._id }, { $set: {
+        relieverId: replacementId, relieverName: replacementUser.name, relieverEmail: replacementUser.email
+      } });
+    }
+    const reviewed = await schedulesDb.find({ reviewerIds: userId });
+    for (const s of reviewed) {
+      const nextReviewers = Array.from(new Set((s.reviewerIds||[]).map(id => id === userId ? replacementId : id)));
+      await schedulesDb.update({ _id: s._id }, { $set: { reviewerIds: nextReviewers } });
+    }
+
+    // The two transfers above can collide: if the replacement was already the reliever
+    // on a schedule the exiting person owned (or vice versa), they'd end up as both
+    // owner and reliever — a state the rest of the app won't let anyone save. Find them
+    // a stand-in reliever from the same department; if there's truly no one else, leave
+    // it for the manager to pick by hand and say so in the response.
+    const conflicted = await schedulesDb.find({ ownerId: replacementId, relieverId: replacementId });
+    let needsManualReliever = 0;
+    if (conflicted.length) {
+      const deptMates = (await db.find({ department: exitingUser.department, active: true }, { password:0 }))
+        .filter(u => u._id !== replacementId);
+      const standIn = deptMates[0] || null;
+      for (const s of conflicted) {
+        if (standIn) {
+          await schedulesDb.update({ _id: s._id }, { $set: { relieverId: standIn._id, relieverName: standIn.name, relieverEmail: standIn.email } });
+        } else {
+          needsManualReliever++;
+        }
+      }
+    }
+
+    const totalMoved = owned.length + relieved.length + reviewed.length;
+    if (totalMoved > 0) {
+      await sendEmail(replacementUser.email,
+        `You've taken over ${totalMoved} report${totalMoved===1?'':'s'} from ${exitingUser.name}`,
+        offboardTransferEmail(replacementUser.name, exitingUser.name, owned.length, relieved.length, reviewed.length)
+      );
+    }
+
+    res.json({
+      success: true,
+      deactivatedUser: { id: exitingUser._id, name: exitingUser.name },
+      replacement: { id: replacementUser._id, name: replacementUser.name },
+      transferred: { owner: owned.length, reliever: relieved.length, reviewer: reviewed.length, total: totalMoved },
+      needsManualReliever
+    });
+  } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 // ── File parse ────────────────────────────────────────────────────────────────
