@@ -749,7 +749,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <!-- Department activity + Pending reports -->
         <div class="dash-grid-2" style="margin-bottom:16px" id="dash-grid-dept-reports">
 
-          <!-- Department overview (manager/senior/executive/admin only — company-wide data) -->
+          <!-- Department overview (executive/admin only — company-wide data) -->
           <div class="card" id="dept-activity-wrap">
             <div class="dash-section-title">
               🏢 Department activity
@@ -1325,6 +1325,19 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div class="card" style="margin-bottom:14px">
           <div class="card-title">📊 Assignee reporting KPIs</div>
           <div style="font-size:12px;color:var(--gray-600);line-height:1.6">How quickly each assignee submits relative to their due date, how long reviews take, and the average accuracy/quality score reviewers have given their reports.</div>
+        </div>
+        <div class="card" style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="section-label" style="margin:0">Filter by:</div>
+            <select id="kpi-month-filter" class="form-select" style="width:170px;padding:7px 10px;font-size:12px" onchange="onKpiMonthChange()">
+              <option value="">All time</option>
+            </select>
+            <span style="font-size:11px;color:var(--gray-400)">or a custom period:</span>
+            <input type="date" id="kpi-from" class="form-input" style="width:150px;padding:7px 10px;font-size:12px" onchange="onKpiCustomRangeChange()">
+            <span style="font-size:11px;color:var(--gray-400)">to</span>
+            <input type="date" id="kpi-to" class="form-input" style="width:150px;padding:7px 10px;font-size:12px" onchange="onKpiCustomRangeChange()">
+            <button class="topbar-btn" onclick="resetKpiFilters()" style="margin-left:auto">✕ Clear</button>
+          </div>
         </div>
         <div id="kpis-empty" class="empty-state"><span class="empty-icon">📊</span><div class="empty-title">No submissions yet</div><div class="empty-state-body">KPIs will appear here once people start submitting reports.</div></div>
         <div id="kpis-list"></div>
@@ -3853,12 +3866,60 @@ async function saveSubmissionStatus(id) {
 }
 
 // ── Assignee KPIs ──────────────────────────────────────────────────────────────
+// Month dropdown offers "All time" plus the last 12 calendar months. Picking a month
+// clears the custom range (and vice versa) so the two filters never fight each other.
+function populateKpiMonthOptions() {
+  const sel = document.getElementById('kpi-month-filter');
+  if (!sel || sel.options.length > 1) return; // already populated
+  const now = new Date();
+  const opts = ['<option value="">All time</option>'];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const value = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    opts.push(`<option value="${value}">${d.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+}
+function onKpiMonthChange() {
+  document.getElementById('kpi-from').value = '';
+  document.getElementById('kpi-to').value = '';
+  loadKpis();
+}
+function onKpiCustomRangeChange() {
+  document.getElementById('kpi-month-filter').value = '';
+  loadKpis();
+}
+function resetKpiFilters() {
+  document.getElementById('kpi-month-filter').value = '';
+  document.getElementById('kpi-from').value = '';
+  document.getElementById('kpi-to').value = '';
+  loadKpis();
+}
+function buildKpiDateQuery() {
+  const month = document.getElementById('kpi-month-filter')?.value || '';
+  const fromInput = document.getElementById('kpi-from')?.value || '';
+  const toInput = document.getElementById('kpi-to')?.value || '';
+  const params = [];
+  if (month) {
+    const [y,m] = month.split('-').map(Number);
+    params.push('from=' + new Date(y, m-1, 1).toISOString());
+    params.push('to=' + new Date(y, m, 1).toISOString()); // first of next month, exclusive
+  } else {
+    if (fromInput) params.push('from=' + new Date(fromInput + 'T00:00:00').toISOString());
+    if (toInput) params.push('to=' + new Date(toInput + 'T23:59:59.999').toISOString());
+  }
+  return params.length ? '?' + params.join('&') : '';
+}
 async function loadKpis() {
+  populateKpiMonthOptions();
   document.getElementById('kpis-empty').style.display = 'none';
   document.getElementById('kpis-list').innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading KPIs...</div>';
   try {
-    const rows = await api('/api/kpis/assignees');
+    const kpiQuery = buildKpiDateQuery();
+    const rows = await api('/api/kpis/assignees' + kpiQuery);
     if (!rows || rows.length === 0) {
+      document.getElementById('kpis-empty').querySelector('.empty-title').textContent = kpiQuery ? 'No submissions in this period' : 'No submissions yet';
+      document.getElementById('kpis-empty').querySelector('.empty-state-body').textContent = kpiQuery ? 'Try a wider date range, or clear the filter above.' : 'KPIs will appear here once people start submitting reports.';
       document.getElementById('kpis-empty').style.display = 'block';
       document.getElementById('kpis-list').innerHTML = '';
       return;
@@ -5075,9 +5136,12 @@ async function loadDashboard() {
         </div>`;
         }).join('');
 
-    // Department activity — manager/senior/executive/admin only (company-wide data)
+    // Department activity shows company-wide, cross-department data — executives and
+    // admins only. A manager only ever manages their own department, so seeing every
+    // other department's headcount and submission volume here would be a data leak.
     const deptWrap = document.getElementById('dept-activity-wrap');
-    if (!window._canSeeManagerFeatures) {
+    const isExecOrAdminForDeptActivity = USER?.role === 'admin' || USER?.accessLevel === 'executive';
+    if (!isExecOrAdminForDeptActivity) {
       if (deptWrap) deptWrap.style.display = 'none';
       const grid = document.getElementById('dash-grid-dept-reports');
       if (grid) grid.style.gridTemplateColumns = '1fr';
