@@ -1319,7 +1319,7 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
           a.onTimeCount++;
         } else {
           a.lateCount++;
-          a.totalLateDays += (createdAt.getTime() - due.getTime()) / (1000*60*60*24);
+          a.totalLateDays += workingDaysBetween(due, createdAt);
         }
       } else {
         a.unknownDueCount++;
@@ -1361,6 +1361,26 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
     res.json(result);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
+
+// SARE works Monday–Saturday; Sunday is never counted toward "days late" or "days
+// until due" so a weekend doesn't distort KPI efficiency or reminder timing. Counts
+// whole calendar days between two dates, skipping any Sunday in between. Returns a
+// signed number: positive when `to` is after `from`, negative otherwise.
+function workingDaysBetween(from, to) {
+  const a = new Date(from); a.setHours(0,0,0,0);
+  const b = new Date(to); b.setHours(0,0,0,0);
+  if (a.getTime() === b.getTime()) return 0;
+  const sign = b > a ? 1 : -1;
+  const start = sign === 1 ? a : b;
+  const end = sign === 1 ? b : a;
+  let count = 0;
+  const cur = new Date(start);
+  while (cur < end) {
+    cur.setDate(cur.getDate() + 1);
+    if (cur.getDay() !== 0) count++; // 0 = Sunday, never counted
+  }
+  return count * sign;
+}
 
 function getIsoWeekInfo(date) {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -1484,7 +1504,7 @@ async function checkDueReminders() {
     const in3days = new Date(now.getTime() + 3*24*60*60*1000);
     const dueSoon = await schedulesDb.find({ active: true, nextDue: { $lte: in3days } });
     for (const s of dueSoon) {
-      const daysUntil = Math.ceil((new Date(s.nextDue) - now) / (1000*60*60*24));
+      const daysUntil = workingDaysBetween(now, new Date(s.nextDue));
       if ([3,1,0].includes(daysUntil)) {
         // Prevent duplicate sends - only send once per day per schedule
         const lastReminderKey = s.lastReminderKey || '';
