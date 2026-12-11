@@ -437,6 +437,12 @@ app.use('/api/', rateLimit({ windowMs:15*60*1000, max:300 }));
 // (Manager, CFO...) without losing admin rights.
 const isAdminUser = u => !!u && (u.isAdmin === true || u.role === 'admin');
 const effectiveRole = u => isAdminUser(u) ? 'admin' : u.role;
+// Generating AI analysis/insights costs money and is a manager-and-above capability.
+const canGenerateAI = u => isAdminUser(u) || ['manager','executive','senior'].includes(u.accessLevel);
+function requireAI(req, res, next) {
+  if (!canGenerateAI(req.user)) return res.status(403).json({ error:'Generating AI insights is available to Managers and above.' });
+  next();
+}
 
 async function auth(req, res, next) {
   const token = req.headers.authorization?.split(' ')[1];
@@ -1393,7 +1399,7 @@ app.post('/api/parse', auth, upload.array('files',10), (req,res) => {
 });
 
 // ── AI proxy with robust JSON parsing ──────────────────────────────────────────
-app.post('/api/analyse', auth, async (req,res) => {
+app.post('/api/analyse', auth, requireAI, async (req,res) => {
   try {
     if (!process.env.ANTHROPIC_API_KEY) {
       return res.status(503).json({ error: 'AI service not configured. Add ANTHROPIC_API_KEY to environment variables.' });
@@ -1433,7 +1439,7 @@ app.post('/api/analyse', auth, async (req,res) => {
 });
 
 // ── Dedicated submission analysis (Haiku model, robust parsing) ───────────────
-app.post('/api/analyse-submission', auth, async (req, res) => {
+app.post('/api/analyse-submission', auth, requireAI, async (req, res) => {
   try {
     if (!process.env.ANTHROPIC_API_KEY) {
       return res.status(503).json({ error: 'AI service not configured. Add ANTHROPIC_API_KEY to Render environment variables.' });
