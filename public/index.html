@@ -1411,6 +1411,11 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             </div>
             <div id="core-tasks-list"></div>
           </div>
+          <div class="card" style="margin-bottom:14px" id="task-outlook-card">
+            <div class="card-title" style="margin-bottom:2px">📊 Performance record &amp; outlook <span id="task-outlook-gran" style="font-weight:500;color:var(--gray-500);font-size:11px"></span></div>
+            <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">How you have been doing, period by period, and what is already lined up. Follows the Week / Month buttons above.</div>
+            <div id="task-outlook-body"></div>
+          </div>
           <div class="card" style="margin-bottom:14px" id="tasktrend-card-mine">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
               <div>
@@ -1429,7 +1434,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
           </div>
-          <div id="task-prio-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
+          <div id="task-prio-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
+          <div id="task-status-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
           <div style="margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
             <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add a task</button>
             <label id="tasks-view-user-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--gray-600)">Viewing
@@ -4048,8 +4054,11 @@ async function loadMyTasksBoard() {
     if (taskPeriod.mode !== 'all') summaryEl.innerHTML = summary
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
-    renderPriorityBar(tasks);
+    renderPriorityBar(tasks); renderStatusBar(tasks);
+    loadTaskOutlook();
+    board.style.gridTemplateColumns = taskStatusFilter === 'all' ? 'repeat(3,1fr)' : '1fr';
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
+      if (taskStatusFilter !== 'all' && taskStatusFilter !== status) return '';
       const items = tasks.filter(t => t.status === status && (taskPriorityFilter==='all' || (t.priority||'good_to_do')===taskPriorityFilter))
         .sort((a,b)=>(TASK_PRIORITY_ORDER[a.priority]??2)-(TASK_PRIORITY_ORDER[b.priority]??2));
       return `
@@ -4166,9 +4175,12 @@ async function loadCoreTasks(){
   const viewingOther=!!taskViewUserId;
   const addBtn=document.getElementById('add-core-btn'); if(addBtn) addBtn.style.display=viewingOther?'none':'';
   try{
-    const cores=await api('/api/core-tasks'+(viewingOther?'?userId='+encodeURIComponent(taskViewUserId):''));
+    let cores=await api('/api/core-tasks'+(viewingOther?'?userId='+encodeURIComponent(taskViewUserId):''));
     window._coreCache={}; cores.forEach(c=>window._coreCache[c.id]=c);
-    if(!cores.length){ el.innerHTML='<div style="font-size:12px;color:var(--gray-500);padding:8px 0">'+(viewingOther?'No core tasks yet.':'No core tasks yet. Add one for a goal that takes more than a day, then plan the sprint tasks that deliver it.')+'</div>'; return; }
+    // In Week / Month / Custom view, only the core tasks whose dates touch that period are shown.
+    const rng=taskPeriod.mode==='all'?null:currentTaskRange();
+    if(rng) cores=cores.filter(c=>c.startDate<=rng.to&&c.endDate>=rng.from);
+    if(!cores.length){ el.innerHTML='<div style="font-size:12px;color:var(--gray-500);padding:8px 0">'+(viewingOther?'No core tasks yet.':(rng?'No core tasks fall in this period.':'No core tasks yet. Add one for a goal that takes more than a day, then plan the sprint tasks that deliver it.'))+'</div>'; return; }
     const active=cores.filter(c=>!c.completedAt), done=cores.filter(c=>c.completedAt).slice(0,5);
     el.innerHTML=[...active,...done].map(c=>coreCardHtml(c,viewingOther)).join('');
   }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
@@ -4298,6 +4310,37 @@ async function deleteCore(id){
   if(!reason) return;
   try{ const res=await api('/api/core-tasks/'+id,'DELETE',{reason}); if(res.pending) toast(res.message||'Deletion requires manager approval — request sent.'); loadCoreTasks(); }
   catch(e){ toast('⚠ '+e.message); }
+}
+
+
+// ── Status filter, performance record and outlook ───────────────────────────
+let taskStatusFilter='all';
+function renderStatusBar(tasks){
+  const bar=document.getElementById('task-status-bar'); if(!bar) return;
+  const defs=[['all','All statuses','#004880'],['todo','To Do','#6B7280'],['in_progress','In Progress','#D97706'],['done','Completed','#16A34A']];
+  bar.innerHTML='<span style="font-size:11px;color:var(--gray-500);font-weight:600;margin-right:2px">Category:</span>'+defs.map(([k,l,c])=>{
+    const n=k==='all'?tasks.length:tasks.filter(t=>t.status===k).length, on=taskStatusFilter===k;
+    return `<button onclick="setTaskStatusFilter('${k}')" style="border:1.5px solid ${on?c:'var(--gray-200)'};background:${on?c+'18':'#fff'};color:${on?c:'var(--gray-600)'};border-radius:16px;padding:3px 12px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit">${l} ${n}</button>`;}).join('');
+}
+function setTaskStatusFilter(k){ taskStatusFilter=k; loadMyTasksBoard(); }
+async function loadTaskOutlook(){
+  const el=document.getElementById('task-outlook-body'); if(!el) return;
+  const gran=taskPeriod.mode==='month'?'month':'week';
+  document.getElementById('task-outlook-gran').textContent='· by '+gran;
+  try{
+    const d=await api('/api/tasks/outlook?granularity='+gran+(taskViewUserId?'&userId='+encodeURIComponent(taskViewUserId):''));
+    const pct=x=>x===null?'—':x+'%';
+    const rateColor=x=>x===null?'var(--gray-400)':x>=80?'#16A34A':x>=50?'#D97706':'#DC2626';
+    const rec=d.record.map(b=>`<tr style="${b.current?'background:#F0F7FF':''}"><td style="padding:6px 8px;font-weight:600">${b.label}${b.current?' <span style="font-size:9px;color:#1B6FE4">(now)</span>':''}</td><td style="text-align:center">${b.planned}</td><td style="text-align:center;color:#16A34A">${b.doneOnTime}</td><td style="text-align:center;color:${b.delayed?'#DC2626':'inherit'}">${b.delayed}</td><td style="text-align:center">${b.pending}</td>
+      <td style="min-width:120px"><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:8px;background:var(--gray-100);border-radius:4px;overflow:hidden"><div style="height:100%;width:${b.completionRate||0}%;background:${rateColor(b.completionRate)}"></div></div><b style="font-size:11px;color:${rateColor(b.completionRate)};min-width:34px">${pct(b.completionRate)}</b></div></td></tr>`).join('');
+    const out=d.outlook.map(b=>`<tr><td style="padding:6px 8px;font-weight:600">${b.label}</td><td style="text-align:center">${b.open}</td><td style="text-align:center;color:${b.urgent?'#DC2626':'inherit'}">${b.urgent}</td><td style="text-align:center">${b.hours?b.hours+'h':'—'}</td><td style="font-size:11px;color:var(--gray-600)">${b.coresDue.length?b.coresDue.map(t=>'★ '+escapeHtml(t)).join(', '):'—'}</td></tr>`).join('');
+    const th='style="text-align:center;font-size:10px;text-transform:uppercase;color:var(--gray-500);padding:4px"';
+    el.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px">
+      <div><div style="font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px">Record — last 6 ${gran==='month'?'months':'weeks'}</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="text-align:left;font-size:10px;text-transform:uppercase;color:var(--gray-500);padding:4px 8px">${gran==='month'?'Month':'Week'}</th><th ${th}>Planned</th><th ${th}>On time</th><th ${th}>Delayed</th><th ${th}>Pending</th><th ${th}>On-time rate</th></tr>${rec}</table></div>
+      <div><div style="font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px">Outlook — next 4 ${gran==='month'?'months':'weeks'}</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="text-align:left;font-size:10px;text-transform:uppercase;color:var(--gray-500);padding:4px 8px">${gran==='month'?'Month':'Week'}</th><th ${th}>Open tasks</th><th ${th}>Urgent</th><th ${th}>Effort</th><th style="text-align:left;font-size:10px;text-transform:uppercase;color:var(--gray-500);padding:4px">Core tasks due</th></tr>${out}</table></div></div>`;
+  }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
 }
 
 function priorityPickerHtml(current){
