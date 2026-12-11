@@ -353,22 +353,8 @@ async function seed() {
     for (const d of depts) await deptDb.insert({ ...d, createdAt:new Date() });
     console.log('Departments seeded');
   }
-  if (await rolesDb.count({}) === 0) {
-    const roles = [
-      { name:'Admin',           accessLevel:'executive', canSeeAllDepts:true,  description:'Full platform access' },
-      { name:'CEO',             accessLevel:'executive', canSeeAllDepts:true,  description:'All departments, executive view' },
-      { name:'CFO',             accessLevel:'executive', canSeeAllDepts:true,  description:'All departments, financial focus' },
-      { name:'Board Member',    accessLevel:'executive', canSeeAllDepts:true,  description:'Read-only executive summaries' },
-      { name:'Department Head', accessLevel:'senior',    canSeeAllDepts:false, description:'Own department full access' },
-      { name:'Senior Manager',  accessLevel:'senior',    canSeeAllDepts:false, description:'Own department full access' },
-      { name:'Manager',         accessLevel:'manager',   canSeeAllDepts:false, description:'Own department summary view' },
-      { name:'Senior Analyst',  accessLevel:'analyst',   canSeeAllDepts:false, description:'Own department reports only' },
-      { name:'Analyst',         accessLevel:'analyst',   canSeeAllDepts:false, description:'Own department reports only' },
-      { name:'Auditor',         accessLevel:'senior',    canSeeAllDepts:true,  description:'Read-only all departments' },
-    ];
-    for (const r of roles) await rolesDb.insert({ ...r, createdAt:new Date() });
-    console.log('Roles seeded');
-  }
+  // Roles are NOT pre-defined: admins create the ones their organisation needs on the
+  // Roles & Titles page. (Existing roles in a running system are left untouched.)
   // A user's TITLE is their level — it's what grants access. (Their ROLE is the
   // job they do.) Each title carries the internal accessLevel it maps to, so every
   // existing permission check keeps working unchanged. Admins can add more
@@ -1392,6 +1378,7 @@ app.get('/api/submissions/:id/download', auth, async (req,res) => {
   try {
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Submission not found' });
+    if (!(await canViewSubmission(req.user, sub))) return res.status(403).json({ error: 'You do not have permission to download this report' });
     if (!sub.fileBuffer) return res.status(404).json({ error: 'File not stored — please resubmit' });
     res.setHeader('Content-Disposition', `attachment; filename="${sub.filename||'report.xlsx'}"`);
     res.setHeader('Content-Type', 'application/octet-stream');
@@ -1448,24 +1435,44 @@ app.put('/api/chat-data', auth, async (req,res) => {
 });
 // Intentionally no DELETE /api/chat-data route — chat history cannot be removed by anyone.
 
+
+// Manager level and above (admin included, who is further limited by access grants).
+// Below this, a person only ever sees their own work — department-wide visibility
+// of reports and analyses is a manager privilege.
+function isManagerLevel(user) {
+  return user.role === 'admin' || ['senior','manager','executive'].includes(user.accessLevel);
+}
+// Single rule for "may this person open this saved analysis?" used by every
+// history endpoint so none of them can drift apart.
+async function canViewHistoryRecord(user, record) {
+  if (record.userId === user.id) return true;
+  const vis = record.visibility || 'department';
+  if (vis === 'private') return false;
+  if (vis === 'shared') return (record.sharedWith||[]).includes(user.id);
+  const orgWide = await hasOrgWideVisibility(user);
+  if (vis === 'organisation') return orgWide;
+  if (vis === 'department') {
+    if (orgWide) return true;
+    if (!isManagerLevel(user)) return false;
+    return (await getVisibleDepartments(user)).includes(record.department);
+  }
+  return false;
+}
+// Same rule for a submitted report file/analysis.
+async function canViewSubmission(user, sub) {
+  if (sub.submittedById === user.id) return true;
+  const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
+  if (schedule && (schedule.reviewerIds||[]).includes(user.id)) return true;
+  if (await hasOrgWideVisibility(user)) return true;
+  const dept = sub.department || schedule?.department;
+  return !!dept && (await getGrantedDepartments(user)).includes(dept);
+}
+
 app.get('/api/history', auth, async (req,res) => {
   try {
-    const isExec = await hasOrgWideVisibility(req.user);
-    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const allRecords = await historyDb.find({}).sort({ createdAt: -1 });
-
-    // Apply visibility filtering. An admin is no longer an automatic bypass — they're
-    // scoped exactly like anyone else, plus whatever departments they currently hold
-    // an approved access grant for (see getVisibleDepartments).
-    const visible = allRecords.filter(r => {
-      if (r.userId === req.user.id) return true; // always see your own
-      const vis = r.visibility || 'department'; // legacy records default to department
-      if (vis === 'private') return false; // private = owner only
-      if (vis === 'organisation') return isExec; // "Organisation" is promised as executive-level-only in the UI
-      if (vis === 'department') return isExec || visibleDepts.includes(r.department);
-      if (vis === 'shared') return (r.sharedWith||[]).includes(req.user.id);
-      return false;
-    });
+    const visible = [];
+    for (const r of allRecords) { if (await canViewHistoryRecord(req.user, r)) visible.push(r); }
 
     res.json(visible.map(r => ({ ...r, id: r._id })));
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1475,16 +1482,7 @@ app.get('/api/history/:id', auth, async (req,res) => {
   try {
     const record = await historyDb.findOne({ _id: req.params.id });
     if (!record) return res.status(404).json({ error: 'Not found' });
-    // Check access permission — same department-grant scoping as the list endpoint.
-    const isExec = await hasOrgWideVisibility(req.user);
-    const isOwner = record.userId === req.user.id;
-    const vis = record.visibility || 'department';
-    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
-    const canSee = isOwner ||
-      (vis === 'organisation' && isExec) ||
-      (vis === 'department' && (isExec || visibleDepts.includes(record.department))) ||
-      (vis === 'shared' && (record.sharedWith||[]).includes(req.user.id));
-    if (!canSee) return res.status(403).json({ error: 'You do not have permission to view this analysis' });
+    if (!(await canViewHistoryRecord(req.user, record))) return res.status(403).json({ error: 'You do not have permission to view this analysis' });
     res.json({ ...record, id: record._id });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -1509,12 +1507,17 @@ app.delete('/api/history/:id', auth, async (req,res) => {
 });
 
 app.get('/api/history/:id/notes', auth, async (req,res) => {
-  try { res.json(await notesDb.find({ historyId: req.params.id }).sort({ createdAt: 1 })); }
+  try {
+    const rec = await historyDb.findOne({ _id: req.params.id });
+    if (!rec || !(await canViewHistoryRecord(req.user, rec))) return res.status(403).json({ error:'You do not have permission to view this analysis' });
+    res.json(await notesDb.find({ historyId: req.params.id }).sort({ createdAt: 1 })); }
   catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 app.post('/api/history/:id/notes', auth, async (req,res) => {
   try {
+    const rec = await historyDb.findOne({ _id: req.params.id });
+    if (!rec || !(await canViewHistoryRecord(req.user, rec))) return res.status(403).json({ error:'You do not have permission to view this analysis' });
     const note = await notesDb.insert({ historyId: req.params.id, userId: req.user.id, userName: req.user.name, text: req.body.text, createdAt: new Date() });
     res.json(note);
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -1537,6 +1540,7 @@ app.get('/api/history/compare/:id1/:id2', auth, async (req,res) => {
   try {
     const [a, b] = await Promise.all([historyDb.findOne({ _id: req.params.id1 }), historyDb.findOne({ _id: req.params.id2 })]);
     if (!a || !b) return res.status(404).json({ error: 'One or both records not found' });
+    if (!(await canViewHistoryRecord(req.user, a)) || !(await canViewHistoryRecord(req.user, b))) return res.status(403).json({ error: 'You do not have permission to view one of these analyses' });
     res.json({ a: { ...a, id: a._id }, b: { ...b, id: b._id } });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
