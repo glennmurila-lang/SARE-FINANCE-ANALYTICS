@@ -2900,12 +2900,76 @@ const printWindow = window.open('','_blank','width=900,height=700');
 
 
 function exportAnalysis(){
-  if(!analysisResult){ toast('Generate an analysis first'); return; }
-  openExportOptionsModal();
+  // On the analysis pages the Export button opens the section picker; everywhere else it
+  // prints whatever is on screen (efficiency, team, KPIs, tasks, history...) as a branded PDF.
+  if(analysisResult && ['swot','insights','trends'].includes(currentViewName)){ openExportOptionsModal(); return; }
+  exportCurrentViewPDF();
 }
 
-function openExportOptionsModal(){
-  const d = analysisResult;
+// Branded PDF of the page the person is looking at — works for every view without each one
+// needing its own exporter. Hidden parts, buttons and form controls are left out; charts are
+// carried over as pictures.
+function exportCurrentViewPDF(){
+  const src=document.getElementById('view-'+currentViewName);
+  if(!src){ toast('Nothing to export on this page'); return; }
+  const title=(document.getElementById('page-title')?.textContent||'Report').trim();
+  const sub=(document.getElementById('page-sub')?.textContent||'').trim();
+  const clone=src.cloneNode(true);
+  const origAll=[src,...src.querySelectorAll('*')], cloneAll=[clone,...clone.querySelectorAll('*')];
+  const drop=[];
+  origAll.forEach((o,i)=>{
+    const c=cloneAll[i]; if(!c||i===0) return;
+    if(o.tagName==='CANVAS'){ try{ const img=document.createElement('img'); img.src=o.toDataURL('image/png'); img.style.cssText='max-width:100%;height:auto'; c.replaceWith(img); }catch(e){ drop.push(c); } return; }
+    const cs=getComputedStyle(o);
+    if(cs.display==='none'||cs.visibility==='hidden'||o.classList.contains('no-print')) { drop.push(c); return; }
+    if(['BUTTON','SELECT','TEXTAREA','SCRIPT'].includes(o.tagName)||(o.tagName==='INPUT'&&o.type!=='hidden')) drop.push(c);
+  });
+  drop.forEach(n=>n.remove());
+  const css=[...document.styleSheets].map(ss=>{ try{ return [...ss.cssRules].map(r=>r.cssText).join('\n'); }catch(e){ return ''; } }).join('\n');
+  const date=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
+  const w=window.open('','_blank','width=1000,height=800');
+  if(!w){ toast('Allow pop-ups to export the PDF'); return; }
+  const safe=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>SARE Workflow Management System — ${safe(title)}</title>
+    <style>${css}</style>
+    <style>
+      @page{size:A4;margin:12mm}
+      *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
+      html,body{background:#fff!important;height:auto!important;overflow:visible!important}
+      body{display:block!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1a1a1a;font-size:13px}
+      .pdf-body>div{display:block!important}
+      .pdf-body .card{box-shadow:none!important;break-inside:avoid;margin-bottom:12px}
+      .pdf-body *{overflow:visible!important;max-width:100%}
+      .pdf-body table{width:100%!important;min-width:0!important;table-layout:auto;font-size:11px}
+      .pdf-body th,.pdf-body td{padding:6px 8px!important;word-break:break-word}
+      .pdf-body tr{break-inside:avoid}
+      .no-print{position:fixed;top:12px;right:12px;z-index:999;display:flex;gap:8px}
+      .no-print button{padding:10px 20px;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}
+      @media print{.no-print{display:none!important}}
+      ${SARE_WM_CSS}
+    </style></head><body>
+    <div class="no-print"><button onclick="window.print()" title="Tip: if colors or logo do not appear, enable Background graphics in the print dialog" style="background:#004880;color:#fff">🖨️ Save as PDF</button><button onclick="window.close()" style="background:#f3f4f6;color:#374151">✕ Close</button></div>
+    <div class="sare-wm"></div>
+    <div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;position:relative;z-index:1">
+      <div style="display:flex;align-items:center;gap:14px"><img src="${SARE_MARK_WHITE}" style="height:46px;width:auto"><div style="font-size:18px;font-weight:700;color:#fff">SARE Workflow Management System</div></div>
+      <div style="text-align:right;font-size:12px;color:rgba(255,255,255,0.8)">${date}<div style="font-size:11px;color:rgba(255,255,255,0.6)">${safe(USER?.name||'')}</div></div>
+    </div>
+    <div style="padding:0 28px 28px;position:relative;z-index:1">
+      <h1 style="font-size:20px;font-weight:700;color:#0b1929;margin-bottom:4px">${safe(title)}</h1>
+      ${sub?`<div style="font-size:12px;color:#6b7280;margin-bottom:14px">${safe(sub)}</div>`:''}
+      <div class="pdf-body">${clone.innerHTML}</div>
+      <div style="margin-top:32px;padding-top:12px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#9ca3af">
+        <div style="display:flex;align-items:center;gap:8px"><img src="${SARE_MARK_BLUE}" style="height:20px;width:auto"><span>SARE Workflow Management System · sare.africa</span></div>
+        <span>Confidential · Generated ${date}</span>
+      </div>
+    </div></body></html>`);
+  w.document.close();
+  setTimeout(()=>{ try{ w.focus(); }catch(e){} },300);
+}
+
+function openExportOptionsModal(rec){
+  window._exportTarget = rec || analysisResult;
+  const d = window._exportTarget;
   const hasChecklist = d.standardChecklist && d.standardChecklist.length > 0;
   document.getElementById('modal-title').textContent = '⬇ Choose what to export';
   document.getElementById('modal-sub').textContent = 'Pick the sections to include in the PDF — everything is selected by default.';
@@ -2943,7 +3007,7 @@ function confirmExportSelected(){
   };
   if (!Object.values(sections).some(v=>v)) { toast('Select at least one section to export'); return; }
   closeModal();
-  exportViaPrint(analysisResult, undefined, sections);
+  exportViaPrint(window._exportTarget || analysisResult, undefined, sections);
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
@@ -3533,6 +3597,7 @@ async function loadHistory() {
             </div>
             <div style="display:flex;gap:6px">
               <button class="tbl-btn" onclick="viewHistoryRecord('${r.id||r._id}')">View</button>
+              <button class="tbl-btn" onclick="exportHistoryRecordPDF('${r.id||r._id}')">⬇ PDF</button>
               <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}')">Query</button>
               <button class="tbl-btn red" onclick="deleteHistory('${r.id||r._id}')">Delete</button>
             </div>
@@ -4340,6 +4405,13 @@ async function deleteHistory(id) {
     else { loadHistory(); toast('Record deleted'); }
   }
   catch(e) { toast('Error: ' + e.message); }
+}
+
+async function exportHistoryRecordPDF(id) {
+  try {
+    const record = await api('/api/history/' + id);
+    openExportOptionsModal(record);
+  } catch(e) { toast('Error: ' + e.message); }
 }
 
 async function viewHistoryRecord(id) {
