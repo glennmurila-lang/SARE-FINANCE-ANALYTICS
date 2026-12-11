@@ -664,12 +664,12 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
       <div class="nav-section">
         <div class="nav-section-label" onclick="toggleNavSection('intelligence')">Intelligence <span class="nav-chevron">▾</span></div>
         <div class="nav-section-items" id="nav-sec-intelligence">
-          <button class="nav-item active" onclick="gotoView('upload')"><span class="nav-icon">📤</span>Upload & Analyse</button>
-          <button class="nav-item" onclick="gotoView('swot')"><span class="nav-icon">⊞</span>SWOT Analysis</button>
-          <button class="nav-item" onclick="gotoView('insights')"><span class="nav-icon">💡</span>Key Insights</button>
-          <button class="nav-item" onclick="gotoView('trends')"><span class="nav-icon">📈</span>Trends</button>
+          <button class="nav-item active ai-only" onclick="gotoView('upload')"><span class="nav-icon">📤</span>Upload & Analyse</button>
+          <button class="nav-item ai-only" onclick="gotoView('swot')"><span class="nav-icon">⊞</span>SWOT Analysis</button>
+          <button class="nav-item ai-only" onclick="gotoView('insights')"><span class="nav-icon">💡</span>Key Insights</button>
+          <button class="nav-item ai-only" onclick="gotoView('trends')"><span class="nav-icon">📈</span>Trends</button>
           <button class="nav-item" onclick="gotoView('history')"><span class="nav-icon">📚</span>Report History</button>
-          <button class="nav-item" onclick="gotoView('chat')"><span class="nav-icon">💬</span>Chat with Reports</button>
+          <button class="nav-item ai-only" onclick="gotoView('chat')"><span class="nav-icon">💬</span>Chat with Reports</button>
         </div>
       </div>
       <div class="nav-section">
@@ -735,7 +735,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               <div class="dash-hero-sub" id="dash-date">Loading...</div>
             </div>
             <div style="display:flex;gap:8px">
-              <button class="topbar-btn" style="background:rgba(255,255,255,0.15);border-color:rgba(255,255,255,0.2);color:#fff" onclick="gotoView('upload')">+ New Analysis</button>
+              <button class="topbar-btn ai-only" style="background:rgba(255,255,255,0.15);border-color:rgba(255,255,255,0.2);color:#fff" onclick="gotoView('upload')">+ New Analysis</button>
             </div>
           </div>
           <div class="dash-hero-stats" id="dash-hero-stats">
@@ -768,7 +768,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <div class="card">
             <div class="dash-section-title">⚡ Quick actions</div>
             <div style="display:flex;flex-direction:column;gap:8px">
-              <button class="dash-quick-btn" onclick="gotoView('upload')">
+              <button class="dash-quick-btn ai-only" onclick="gotoView('upload')">
                 <div class="dash-quick-icon">📤</div>
                 <div><div class="dash-quick-title">Upload & Analyse</div><div class="dash-quick-sub">Upload a report and get instant AI insights</div></div>
               </button>
@@ -1983,7 +1983,10 @@ async function showApp(){
   const managerAllowedRoles = ['admin','cfo','ceo','executive','manager','department head','senior manager','board member'];
   const userRoleLower = (USER?.role||'').toLowerCase();
   const userAccessLevel = (USER?.accessLevel||'').toLowerCase();
-  const canSeeManagerFeatures = managerAllowedRoles.includes(userRoleLower) || userAccessLevel === 'executive' || userAccessLevel === 'manager';
+  // Manager-level features follow the TITLE's access level (or admin) — not what the job role is called.
+  const canSeeManagerFeatures = String(USER?.role||'').toLowerCase()==='admin' || userAccessLevel === 'executive' || userAccessLevel === 'manager' || userAccessLevel === 'senior';
+  window._canUseAI = canSeeManagerFeatures;
+  document.querySelectorAll('.ai-only').forEach(el=>{ el.style.display = canSeeManagerFeatures ? '' : 'none'; });
   window._canSeeManagerFeatures = canSeeManagerFeatures;
   const kpisNav = document.getElementById('nav-kpis');
   if (kpisNav) kpisNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
@@ -2037,7 +2040,12 @@ function goToTeamMembers(){
   }
 }
 
+const AI_VIEWS=['upload','swot','insights','trends','chat','query'];
 function gotoView(v, fromBack){
+  if (AI_VIEWS.includes(v) && window._canUseAI === false) {
+    toast('🔒 Generating AI insights is available to Managers and above');
+    v = 'dashboard';
+  }
   if (v === 'kpis' && window._canSeeKpis === false) {
     toast('🔒 Assignee KPIs is available to manager-level roles and above');
     v = 'dashboard';
@@ -3602,7 +3610,7 @@ async function loadHistory() {
             <div style="display:flex;gap:6px">
               <button class="tbl-btn" onclick="viewHistoryRecord('${r.id||r._id}')">View</button>
               <button class="tbl-btn" onclick="exportHistoryRecordPDF('${r.id||r._id}')">⬇ PDF</button>
-              <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}')">Query</button>
+              ${window._canUseAI?`<button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}')">Query</button>`:''}
               <button class="tbl-btn red" onclick="deleteHistory('${r.id||r._id}')">Delete</button>
             </div>
           </div>
@@ -3612,9 +3620,9 @@ async function loadHistory() {
             ${r.userId===USER?.id||USER?.role==='admin' ? `<button class="tbl-btn" onclick="openVisibilityModal('${r.id||r._id}','${r.visibility||'department'}')">🔐 Visibility</button>` : ''}
             <button class="tbl-btn" onclick="openNotes('${r.id||r._id}')">📝 Notes</button>
             <button class="tbl-btn" onclick="compareSelect('${r.id||r._id}')">⚖ Compare</button>
-            <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}');selectReportStyleAndBuild('financial')">📊 Financial Report</button>
+            ${window._canUseAI?`<button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}');selectReportStyleAndBuild('financial')">📊 Financial Report</button>
             <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}');selectReportStyleAndBuild('management')">📋 Mgmt Accounts</button>
-            <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}');selectReportStyleAndBuild('board')">🏛 Board Report</button>
+            <button class="tbl-btn" onclick="loadIntoQuery('${r.id||r._id}');selectReportStyleAndBuild('board')">🏛 Board Report</button>`:''}
           </div>
         </div>`;
       }).join('');
