@@ -43,6 +43,7 @@ const accessRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data
 const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks.db'), ...DS_OPTS });
 const titlesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'titles.db'), ...DS_OPTS });
 const coreTasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'coretasks.db'), ...DS_OPTS });
+const deletionLogDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletionlog.db'), ...DS_OPTS });
 const deletionRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletion_requests.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
@@ -1306,9 +1307,15 @@ app.post('/api/access-requests/:id/revoke', auth, async (req,res) => {
 function canDeleteDirectly(user) {
   return user.role === 'admin' || ['manager','senior','executive'].includes(user.accessLevel);
 }
-async function requestDeletion({ entityType, entityId, label, department, user }) {
+// A reason is mandatory when a task or core task is deleted (duplicates, mistakes...).
+function cleanReason(v) { const t = String(v == null ? '' : v).trim(); return t.length >= 3 ? t.slice(0, 300) : null; }
+const REASON_ERROR = 'Say why you are deleting it (for example: duplicate)';
+async function logDeletion({ entityType, entityId, label, user, reason, department }) {
+  return deletionLogDb.insert({ entityType, entityId, label, reason, department: department || user.department, deletedBy: user.id, deletedByName: user.name, createdAt: new Date() });
+}
+async function requestDeletion({ entityType, entityId, label, department, user, reason }) {
   return deletionRequestsDb.insert({
-    entityType, entityId, label: label || '(untitled)', department: department || user.department,
+    reason: reason || '', entityType, entityId, label: label || '(untitled)', department: department || user.department,
     requestedBy: user.id, requestedByName: user.name, requestedByEmail: user.email,
     status: 'pending', createdAt: new Date()
   });
@@ -2500,13 +2507,16 @@ app.delete('/api/tasks/:id', auth, async (req,res) => {
     const task = await tasksDb.findOne({ _id: req.params.id });
     if (!task) return res.status(404).json({ error: 'Not found' });
     if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only delete your own tasks' });
+    const reason = cleanReason((req.body && req.body.reason) || req.query.reason);
+    if (!reason) return res.status(400).json({ error: REASON_ERROR });
     if (!canDeleteDirectly(req.user)) {
       const existing = await deletionRequestsDb.findOne({ entityType: 'task', entityId: task._id, status: 'pending' });
       if (existing) return res.json({ success: true, pending: true, message: 'A deletion request for this task is already awaiting manager approval.' });
-      await requestDeletion({ entityType: 'task', entityId: task._id, label: task.title, department: task.department, user: req.user });
+      await requestDeletion({ entityType: 'task', entityId: task._id, label: task.title, department: task.department, user: req.user, reason });
       return res.json({ success: true, pending: true, message: 'Deletion requires manager approval — a request has been sent.' });
     }
     await tasksDb.remove({ _id: req.params.id });
+    await logDeletion({ entityType: 'task', entityId: task._id, label: task.title, user: req.user, reason, department: task.department });
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -2711,17 +2721,31 @@ app.delete('/api/core-tasks/:id', auth, async (req,res) => {
     const core = await coreTasksDb.findOne({ _id:req.params.id });
     if (!core) return res.status(404).json({ error:'Not found' });
     if (core.ownerId !== req.user.id) return res.status(403).json({ error:'You can only delete your own core tasks' });
+    const reason = cleanReason((req.body && req.body.reason) || req.query.reason);
+    if (!reason) return res.status(400).json({ error: REASON_ERROR });
     if (!canDeleteDirectly(req.user)) {
       const existing = await deletionRequestsDb.findOne({ entityType:'core_task', entityId:core._id, status:'pending' });
       if (existing) return res.json({ success:true, pending:true, message:'A deletion request for this core task is already awaiting manager approval.' });
-      await requestDeletion({ entityType:'core_task', entityId:core._id, label:core.title, department:core.department, user:req.user });
+      await requestDeletion({ entityType:'core_task', entityId:core._id, label:core.title, department:core.department, user:req.user, reason });
       return res.json({ success:true, pending:true, message:'Deletion requires manager approval — a request has been sent.' });
     }
     await performEntityDeletion('core_task', core._id);
+    await logDeletion({ entityType:'core_task', entityId:core._id, label:core.title, user:req.user, reason, department:core.department });
     res.json({ success:true });
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
+
+// Every task of one person, whatever its week — the board's default "All" view,
+// grouped by status on screen so nothing planned for a later week is hidden.
+app.get('/api/tasks/all', auth, async (req,res) => {
+  try {
+    const targetId = req.query.userId || req.user.id;
+    if (!(await canViewMember(req.user, targetId))) return res.status(403).json({ error: 'You can only view your own tasks or those of people in your department' });
+    const tasks = await tasksDb.find({ ownerId: targetId }).sort({ createdAt: 1 });
+    res.json({ userId: targetId, readOnly: targetId !== req.user.id, tasks: tasks.map(t => ({ ...t, id: t._id })) });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
 
 app.get('/api/tasks/range', auth, async (req,res) => {
   try {
