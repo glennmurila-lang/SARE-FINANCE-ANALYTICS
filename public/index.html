@@ -1366,6 +1366,36 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           </div>
         </div>
         <div id="tasks-mine-panel">
+          <details class="card" id="task-guide" style="margin-bottom:14px;padding:12px 16px" open>
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--navy)">📘 How to plan a task — read this before you add one</summary>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:12px;font-size:12px;color:var(--gray-700);line-height:1.6">
+              <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">1 · Write the result, not the activity</div>
+                Start with a verb and say what will exist when you are done.<br>
+                <span style="color:var(--green)">✔ “Reconcile June accruals so July close is clean”</span><br>
+                <span style="color:var(--red)">✘ “Work on accruals”</span>
+              </div>
+              <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">2 · Say how it moves the company</div>
+                Every task must answer: <em>what does the company gain?</em> Money saved or earned, a risk avoided, time freed, a decision made possible. Use a number when you can.
+              </div>
+              <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">3 · Be honest about the effort</div>
+                Estimate the hours. The best tasks move a big pin with little effort. If the effort is large and the gain is small, ask whether it should be a task at all. If it is over a day, split it.
+              </div>
+              <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">4 · Flag it honestly</div>
+                <span style="color:#DC2626;font-weight:700">🚩 Urgent</span> — a deadline or consequence is here now.<br>
+                <span style="color:#EA580C;font-weight:700">🚩 Important</span> — drives a key goal, not time-critical.<br>
+                <span style="color:#16A34A;font-weight:700">🚩 Good to do</span> — useful, can wait.<br>
+                <span style="color:var(--gray-500)">If everything is red, nothing is.</span>
+              </div>
+              <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">5 · One task, one day, one deliverable</div>
+                Pin it to the day you will do it. Move it to <strong>Done</strong> only when the result exists — your efficiency is measured on what you finished in the week you planned it.
+              </div>
+            </div>
+          </details>
           <div class="card" style="margin-bottom:14px" id="tasktrend-card-mine">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
               <div>
@@ -1384,6 +1414,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
           </div>
+          <div id="task-prio-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
           <div style="margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
             <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button>
             <label id="tasks-view-user-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--gray-600)">Viewing
@@ -3995,8 +4026,10 @@ async function loadMyTasksBoard() {
     summaryEl.innerHTML = summary
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
+    renderPriorityBar(tasks);
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
-      const items = tasks.filter(t => t.status === status);
+      const items = tasks.filter(t => t.status === status && (taskPriorityFilter==='all' || (t.priority||'good_to_do')===taskPriorityFilter))
+        .sort((a,b)=>(TASK_PRIORITY_ORDER[a.priority]??2)-(TASK_PRIORITY_ORDER[b.priority]??2));
       return `
         <div class="card" style="padding:12px">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
@@ -4014,28 +4047,51 @@ async function loadMyTasksBoard() {
   }
 }
 
+function renderPriorityBar(tasks){
+  const bar=document.getElementById('task-prio-bar'); if(!bar) return;
+  const count=p=>tasks.filter(t=>(t.priority||'good_to_do')===p).length;
+  const chip=(key,label,color,n)=>`<button onclick="setTaskPriorityFilter('${key}')" style="border:1.5px solid ${taskPriorityFilter===key?color:'var(--gray-200)'};background:${taskPriorityFilter===key?color+'18':'#fff'};color:${key==='all'?'var(--navy)':color};font-weight:700;font-size:11px;padding:4px 11px;border-radius:14px;cursor:pointer">${key==='all'?'':'🚩 '}${label} <span style="opacity:.7">${n}</span></button>`;
+  bar.innerHTML=`<span style="font-size:11px;color:var(--gray-500);font-weight:600;margin-right:2px">Filter:</span>`+chip('all','All','#004880',tasks.length)+chip('urgent','Urgent','#DC2626',count('urgent'))+chip('important','Important','#EA580C',count('important'))+chip('good_to_do','Good to do','#16A34A',count('good_to_do'));
+}
+function setTaskPriorityFilter(k){ taskPriorityFilter=k; loadMyTasksBoard(); }
+
 function taskDayLabel(t) {
   if (!t.plannedDate) return null;
   const d = new Date(t.plannedDate + 'T00:00:00');
   return d.toLocaleDateString('en-GB', { weekday:'short', day:'2-digit', month:'short' });
 }
 
+const TASK_PRIORITY_META={
+  urgent:{label:'Urgent',color:'#DC2626',bg:'#FEF2F2'},
+  important:{label:'Important',color:'#EA580C',bg:'#FFF7ED'},
+  good_to_do:{label:'Good to do',color:'#16A34A',bg:'#F0FDF4'}
+};
+const TASK_PRIORITY_ORDER={urgent:0,important:1,good_to_do:2};
+let taskPriorityFilter='all';
+function priorityFlagHtml(p){
+  const m=TASK_PRIORITY_META[p]||TASK_PRIORITY_META.good_to_do;
+  return `<span title="${m.label}" style="display:inline-flex;align-items:center;gap:3px;font-size:9.5px;font-weight:700;color:${m.color};background:${m.bg};border:1px solid ${m.color}33;padding:1px 7px;border-radius:10px;white-space:nowrap"><span style="font-size:11px">🚩</span>${m.label}</span>`;
+}
 function taskCardHtml(t, status, readOnly) {
   const others = TASK_COLUMNS.map(c=>c[0]).filter(s => s !== status);
   const dayLabel = taskDayLabel(t);
+  const pm=TASK_PRIORITY_META[t.priority]||TASK_PRIORITY_META.good_to_do;
+  window._taskCache=window._taskCache||{}; window._taskCache[t.id]=t;
   return `
-    <div style="border:1px solid var(--gray-100);border-radius:8px;padding:9px 10px;background:#fff">
+    <div style="border:1px solid var(--gray-100);border-left:4px solid ${pm.color};border-radius:8px;padding:9px 10px;background:#fff">
+      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
         <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
         ${dayLabel ? `<span style="font-size:9.5px;font-weight:700;color:#1B6FE4;background:#EBF5FF;padding:2px 6px;border-radius:10px;white-space:nowrap;flex-shrink:0">${dayLabel}</span>` : ''}
       </div>
+      ${t.impact ? `<div style="font-size:11px;color:#065F46;background:#F0FDF9;border-radius:6px;padding:4px 7px;margin-top:5px;word-break:break-word">🎯 ${escapeHtml(t.impact)}</div>` : `<div style="font-size:10.5px;color:var(--gray-400);margin-top:5px">🎯 No impact stated</div>`}
       ${t.description ? `<div style="font-size:11.5px;color:var(--gray-600);margin-top:3px;word-break:break-word">${escapeHtml(t.description)}</div>` : ''}
       ${t.assignedByName ? `<div style="font-size:10px;color:#D97706;margin-top:4px">📌 Assigned by ${escapeHtml(t.assignedByName)}</div>` : ''}
       ${readOnly ? `<div style="font-size:10px;color:var(--gray-400);margin-top:6px">${t.completedAt ? 'Done ' + new Date(t.completedAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short'}) : ''}</div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
         <div style="display:flex;gap:4px">
           ${others.map(s => `<button class="btn-secondary" style="width:auto;padding:3px 7px;font-size:10px" onclick="moveTask('${t.id}','${s}')" title="Move to ${TASK_COLUMNS.find(c=>c[0]===s)[1]}">${s==='todo'?'↺':s==='in_progress'?'▶':'✓'}</button>`).join('')}
         </div>
-        <button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button>
+        <span><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openEditTask('${t.id}')" title="Edit priority, impact and effort">✎</button><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button></span>
       </div>`}
     </div>`;
 }
@@ -4061,6 +4117,15 @@ async function deleteTask(id) {
 // clamped to that week's Mon–Sun) so "what's planned for each day" is explicit,
 // not just "sometime this week". Managers additionally get an "Assign to" field
 // to put a task directly on a team member's board.
+function priorityPickerHtml(current){
+  return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
+    ['urgent','important','good_to_do'].map(k=>{const m=TASK_PRIORITY_META[k];const on=current===k;
+      return `<button type="button" data-k="${k}" onclick="pickTaskPriority('${k}')" style="flex:1;min-width:84px;border:2px solid ${on?m.color:'var(--gray-200)'};background:${on?m.bg:'#fff'};color:${m.color};font-weight:700;font-size:11.5px;padding:8px 6px;border-radius:8px;cursor:pointer">🚩 ${m.label}</button>`;}).join('')+`</div>`;
+}
+function pickTaskPriority(k){
+  const box=document.getElementById('task-prio-picker'); box.dataset.value=k;
+  box.querySelectorAll('button').forEach(b=>{const m=TASK_PRIORITY_META[b.dataset.k];const on=b.dataset.k===k;b.style.borderColor=on?m.color:'var(--gray-200)';b.style.background=on?m.bg:'#fff';});
+}
 async function openAddTask() {
   if (taskWeekIsLocked(taskWeekOffset)) {
     toast("⚠ This week is already over — switch to the current week or a later one to plan a task.");
@@ -4088,7 +4153,13 @@ async function openAddTask() {
   document.getElementById('modal-sub').textContent = 'For the week of '+weekLabelForOffset(taskWeekOffset)+'.';
   document.getElementById('modal-error').style.display = 'none';
   document.getElementById('modal-body').innerHTML = `
-    <div class="form-group"><label class="form-label">Title</label><input class="form-input" id="task-title" type="text" placeholder="What needs doing?"></div>
+    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Write the <strong>result</strong>, say how it <strong>moves the company</strong>, estimate the <strong>effort</strong>, then flag it honestly. (Full guide above the board.)</div>
+    <div class="form-group"><label class="form-label">Task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
+    <div class="form-group"><label class="form-label">How does this move the company forward?</label><input class="form-input" id="task-impact" type="text" placeholder="e.g. Avoids a KES 150k double-accrual; lets Finance close on time"></div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1"><label class="form-label">Estimated effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" placeholder="e.g. 3"></div>
+      <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
+    </div>
     <div class="form-group"><label class="form-label">Details (optional)</label><input class="form-input" id="task-desc" type="text" placeholder="Any extra context"></div>
     <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date" value="${toDateInputValue(defaultDate)}" min="${toDateInputValue(earliestPickable)}" max="${toDateInputValue(sunday)}"></div>
     <div style="font-size:10.5px;color:var(--gray-400);margin:-8px 0 10px">Only today or a day ahead can be planned — days already gone are locked.</div>
@@ -4099,16 +4170,49 @@ async function openAddTask() {
   document.getElementById('modal-overlay').style.display = 'flex';
 }
 
+function openEditTask(id){
+  const t=(window._taskCache||{})[id]; if(!t) return;
+  document.getElementById('modal-title').textContent='Edit task';
+  document.getElementById('modal-sub').textContent=t.title;
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`
+    <div class="form-group"><label class="form-label">How does this move the company forward?</label><input class="form-input" id="task-impact" type="text" value="${escapeHtml(t.impact||'')}"></div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1"><label class="form-label">Effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" value="${t.effortHours??''}"></div>
+      <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml(t.priority||'good_to_do')}</div>
+    </div>`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitEditTask('${id}')">Save</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function submitEditTask(id){
+  const impact=document.getElementById('task-impact').value.trim();
+  const eff=document.getElementById('task-effort').value;
+  const priority=document.getElementById('task-prio-picker').dataset.value;
+  const err=m=>{document.getElementById('modal-error').textContent=m;document.getElementById('modal-error').style.display='block';};
+  if(impact.length<5) return err('Say how this task moves the company forward');
+  if(!priority) return err('Choose a priority flag');
+  try{ await api('/api/tasks/'+id,'PUT',{impact,priority,effortHours:eff===''?null:Number(eff)}); closeModal(); loadMyTasksBoard(); }
+  catch(e){ err(e.message); }
+}
+
 async function submitAddTask() {
   const title = document.getElementById('task-title').value.trim();
   const description = document.getElementById('task-desc').value.trim();
+  const impact = document.getElementById('task-impact').value.trim();
+  const effortHours = document.getElementById('task-effort').value;
+  const priority = document.getElementById('task-prio-picker').dataset.value;
+  const modalErr = m => { document.getElementById('modal-error').textContent = m; document.getElementById('modal-error').style.display = 'block'; };
+  if (!title) return modalErr('Title is required');
+  if (impact.length < 5) return modalErr('Say how this task moves the company forward — what result will it deliver?');
+  if (!priority) return modalErr('Choose a priority flag: Urgent, Important or Good to do');
   const status = document.getElementById('task-status').value;
   const plannedDate = document.getElementById('task-date')?.value || '';
   const ownerSel = document.getElementById('task-owner');
   const ownerId = ownerSel && ownerSel.value ? ownerSel.value : undefined;
   if (!title) { document.getElementById('modal-error').textContent = 'Title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   try {
-    const body = { title, description, status, weekKey: weekKeyForOffset(taskWeekOffset) };
+    const body = { title, description, status, priority, impact, weekKey: weekKeyForOffset(taskWeekOffset) };
+    if (effortHours !== '') body.effortHours = Number(effortHours);
     if (plannedDate) body.plannedDate = plannedDate;
     if (ownerId) body.ownerId = ownerId;
     await api('/api/tasks', 'POST', body);
