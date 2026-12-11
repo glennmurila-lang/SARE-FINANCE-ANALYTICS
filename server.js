@@ -2993,6 +2993,70 @@ app.get('/api/calendar/events', auth, async (req,res) => {
   } catch(e) { res.status(502).json({ error: e.message }); }
 });
 
+// ── Rolling a task forward to the next day that can hold it ─────────────────
+const addDaysYmd = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n*86400000).toISOString().slice(0,10);
+const isWeekendYmd = ymd => { const d = new Date(ymd + 'T00:00:00Z').getUTCDay(); return d === 0 || d === 6; };
+// First working day (Mon–Fri) on which the task still fits inside the 8h limit, and inside
+// the core task's end date. A task already past its day is looked at from today; otherwise
+// from the day after its planned day.
+async function findNextFreeDay(task, core) {
+  const today = eatDayKey(new Date());
+  const start = task.plannedDate && task.plannedDate >= today ? addDaysYmd(task.plannedDate, 1) : today;
+  const limit = core ? core.endDate : addDaysYmd(today, 60);
+  const eff = Number(task.effortHours) || 0;
+  const all = await tasksDb.find({ ownerId: task.ownerId });
+  const load = {}; all.forEach(t => { if (t._id !== task._id && t.plannedDate) load[t.plannedDate] = (load[t.plannedDate] || 0) + (Number(t.effortHours) || 0); });
+  for (let d = start; d <= limit; d = addDaysYmd(d, 1)) {
+    if (isWeekendYmd(d)) continue;
+    if ((load[d] || 0) + eff <= DAY_CAPACITY_HOURS) return { date: d, limit };
+  }
+  return { date: null, limit };
+}
+app.post('/api/tasks/:id/roll', auth, async (req,res) => {
+  try {
+    const task = await tasksDb.findOne({ _id: req.params.id });
+    if (!task) return res.status(404).json({ error: 'Not found' });
+    if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only move your own tasks' });
+    if (task.status === 'done') return res.status(400).json({ error: 'A completed task does not need moving' });
+    const core = task.coreId ? await coreTasksDb.findOne({ _id: task.coreId }) : null;
+    const { date, limit } = await findNextFreeDay(task, core);
+    if (!date) {
+      return res.status(409).json({ error: `No working day with ${Number(task.effortHours) || 0}h free before ${core ? 'the core task ends on ' + limit : limit}. Extend the core task’s end date, shorten this task, or free up a day.` });
+    }
+    // The planning week stays as it was originally planned, so moving a task forward never
+    // erases a delay from the weekly on-time figures. The move is recorded on the task.
+    await tasksDb.update({ _id: task._id }, { $set: { plannedDate: date, updatedAt: new Date() }, $push: { rolledFrom: task.plannedDate || null } });
+    res.json({ success: true, from: task.plannedDate || null, date });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Team workload heatmap: hours planned per person per day ──────────────────
+app.get('/api/tasks/team-load', auth, async (req,res) => {
+  try {
+    const isExec = await hasOrgWideVisibility(req.user);
+    const isMgr = ['senior','manager'].includes(req.user.accessLevel) || req.user.role === 'admin';
+    if (!isExec && !isMgr) return res.status(403).json({ error: 'Manager level or above required' });
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : eatDayKey(new Date());
+    const days = Math.min(31, Math.max(1, parseInt(req.query.days, 10) || 14));
+    const to = addDaysYmd(from, days - 1);
+    const depts = isExec ? null : await getVisibleDepartments(req.user);
+    const users = (await db.find(depts ? { department: { $in: depts } } : {}, { password: 0 })).filter(u => u.active !== false);
+    const ids = users.map(u => u._id);
+    const tasks = (await tasksDb.find({ ownerId: { $in: ids } })).filter(t => t.plannedDate && t.plannedDate >= from && t.plannedDate <= to);
+    const coreTitle = {}; (await coreTasksDb.find({ ownerId: { $in: ids } })).forEach(c => { coreTitle[c._id] = c.title; });
+    const rows = users.map(u => {
+      const byDay = {};
+      tasks.filter(t => t.ownerId === u._id).forEach(t => {
+        const c = byDay[t.plannedDate] = byDay[t.plannedDate] || { hours: 0, tasks: [] };
+        c.hours += Number(t.effortHours) || 0;
+        c.tasks.push({ title: t.title, status: t.status, priority: t.priority || 'good_to_do', effortHours: t.effortHours || 0, core: t.coreId ? (coreTitle[t.coreId] || null) : null });
+      });
+      return { userId: u._id, name: u.name, department: u.department, byDay };
+    }).sort((a,b) => a.name.localeCompare(b.name));
+    res.json({ from, to, days, capacity: DAY_CAPACITY_HOURS, rows });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/tasks/range', auth, async (req,res) => {
   try {
     const period = parsePeriod(req.query);
