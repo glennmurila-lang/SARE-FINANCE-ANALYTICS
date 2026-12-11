@@ -1413,13 +1413,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           </div>
           <div class="card" style="margin-bottom:14px" id="task-calendar-card">
             <div class="card-title" style="margin-bottom:2px">🗓 Workload calendar <span style="font-weight:500;color:var(--gray-500);font-size:11px">· hours planned per day, 8h limit</span></div>
-            <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">Click a day to see what is planned on it. A day holds at most 8 hours.</div>
+            <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">Click a day to see what is planned on it. A day holds at most 8 hours. <span id="cal-connect-hint"><a href="#" onclick="gotoView('profile');return false" style="color:var(--blue);font-weight:600">📅 Connect your Outlook calendar</a> to see meetings here.</span></div>
             <div id="task-calendar-body"></div>
-          </div>
-          <div class="card" style="margin-bottom:14px" id="task-outlook-card">
-            <div class="card-title" style="margin-bottom:2px">📊 Performance record &amp; outlook <span id="task-outlook-gran" style="font-weight:500;color:var(--gray-500);font-size:11px"></span></div>
-            <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">How you have been doing, period by period, and what is already lined up. Follows the Week / Month buttons above.</div>
-            <div id="task-outlook-body"></div>
           </div>
           <div class="card" style="margin-bottom:14px" id="tasktrend-card-mine">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
@@ -2004,7 +1999,7 @@ function openChangePassword(){document.getElementById('app-screen').style.displa
 function setSession(token,user){TOKEN=token;USER=user;localStorage.setItem('sare_token',token);localStorage.setItem('sare_user',JSON.stringify(user));}
 function doLogout(){TOKEN='';USER=null;localStorage.removeItem('sare_token');localStorage.removeItem('sare_user');document.getElementById('app-screen').style.display='none';document.getElementById('auth-screen').style.display='flex';showPanel('login-panel');}
 
-async function showApp(){
+async function showApp(){ setTimeout(()=>{ try{ startMeetingAlerts(); }catch{} },2500);
   document.getElementById('auth-screen').style.display='none';
   document.getElementById('app-screen').style.display='block';
   // A session can outlive changes made on the server (role renamed, level changed, title set).
@@ -4058,7 +4053,7 @@ async function loadMyTasksBoard() {
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
     renderPriorityBar(tasks); renderStatusBar(tasks);
-    loadTaskOutlook(); loadWorkloadCalendar();
+    loadWorkloadCalendar();
     board.style.gridTemplateColumns = taskStatusFilter === 'all' ? 'repeat(3,1fr)' : '1fr';
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
       if (taskStatusFilter !== 'all' && taskStatusFilter !== status) return '';
@@ -4348,7 +4343,7 @@ async function loadTaskOutlook(){
 
 
 // ── Collapsible cards (Core tasks, Performance & outlook, trend charts) ─────
-const COLLAPSIBLE_CARDS=['core-tasks-card','task-calendar-card','task-outlook-card','tasktrend-card-mine','tasktrend-card-team'];
+const COLLAPSIBLE_CARDS=['core-tasks-card','task-calendar-card','tasktrend-card-mine','tasktrend-card-team'];
 function collapsedSet(){ try{ return JSON.parse(localStorage.getItem('sare_collapsed')||'[]'); }catch{ return []; } }
 function applyCollapse(id){
   const card=document.getElementById(id); if(!card) return;
@@ -4389,6 +4384,7 @@ function buildDayLoad(tasks){
 async function loadDayLoads(){
   const ownerId=document.getElementById('task-owner')?.value;
   try{ const d=await api('/api/tasks/all'+(ownerId?'?userId='+encodeURIComponent(ownerId):'')); buildDayLoad(d.tasks); }catch{ buildDayLoad([]); }
+  if(!ownerId){ const t=toDateInputValue(new Date()), e=new Date(); e.setDate(e.getDate()+30); await loadMeetings(t,toDateInputValue(e)); } else window._meetings={};
   updateDayLoadMeter();
 }
 function dayHoursLeft(date){ if(!date) return null; return Math.max(0, DAY_CAP-(window._dayLoad[date]||0)); }
@@ -4402,7 +4398,7 @@ function updateDayLoadMeter(){
     const d=new Date(date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short'});
     const over=after>DAY_CAP;
     meter.innerHTML=`<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--gray-200)"><div style="width:${Math.min(100,used/DAY_CAP*100)}%;background:${loadColor(used)}"></div><div style="width:${Math.max(0,Math.min(100-used/DAY_CAP*100,eff/DAY_CAP*100))}%;background:${over?'#DC2626':'#93C5FD'}"></div></div>
-      <div style="font-size:11px;margin-top:4px;color:${over?'#DC2626':'var(--gray-600)'}"><b>${d}</b>: ${used}h already planned of ${DAY_CAP}h · <b>${left}h left</b>${eff?` · this task adds ${eff}h → ${after}h${over?' — over the limit':''}`:''}</div>`;
+      <div style="font-size:11px;margin-top:4px;color:${over?'#DC2626':'var(--gray-600)'}"><b>${d}</b>: ${used}h already planned of ${DAY_CAP}h · <b>${left}h left</b>${eff?` · this task adds ${eff}h → ${after}h${over?' — over the limit':''}`:''}</div>${meetingsLine(date)}`;
   } else meter.innerHTML='';
   if(strip){
     const sel=document.getElementById('task-core'), opt=sel&&sel.options[sel.selectedIndex];
@@ -4411,7 +4407,7 @@ function updateDayLoadMeter(){
     const days=[]; for(let d=new Date(min+'T00:00:00'); toDateInputValue(d)<=max && days.length<14; d.setDate(d.getDate()+1)) days.push(toDateInputValue(d));
     strip.innerHTML=days.map(ds=>{ const u=window._dayLoad[ds]||0, full=u>=DAY_CAP, on=ds===date, c=loadColor(u);
       const dt=new Date(ds+'T00:00:00');
-      return `<button type="button" ${full?'disabled':''} onclick="document.getElementById('task-date').value='${ds}';updateDayLoadMeter()" title="${u}h of ${DAY_CAP}h planned" style="border:1.5px solid ${on?'#004880':'var(--gray-200)'};background:${on?'#EAF2FB':'#fff'};border-radius:8px;padding:3px 6px;min-width:46px;cursor:${full?'not-allowed':'pointer'};opacity:${full?.55:1};font-family:inherit"><div style="font-size:9px;color:var(--gray-500)">${dt.toLocaleDateString('en-GB',{weekday:'short'})} ${dt.getDate()}</div><div style="height:4px;border-radius:2px;background:var(--gray-200);margin:2px 0"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div></button>`; }).join('');
+      return `<button type="button" ${full?'disabled':''} onclick="document.getElementById('task-date').value='${ds}';updateDayLoadMeter()" title="${u}h of ${DAY_CAP}h planned" style="border:1.5px solid ${on?'#004880':'var(--gray-200)'};background:${on?'#EAF2FB':'#fff'};border-radius:8px;padding:3px 6px;min-width:46px;cursor:${full?'not-allowed':'pointer'};opacity:${full?.55:1};font-family:inherit"><div style="font-size:9px;color:var(--gray-500)">${dt.toLocaleDateString('en-GB',{weekday:'short'})} ${dt.getDate()}${(window._meetings[ds]||[]).length?' 📅':''}</div><div style="height:4px;border-radius:2px;background:var(--gray-200);margin:2px 0"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div></button>`; }).join('');
   }
 }
 
@@ -4424,9 +4420,16 @@ async function loadWorkloadCalendar(){
     const hrs={}, list={}; d.tasks.forEach(t=>{ if(!t.plannedDate) return; hrs[t.plannedDate]=(hrs[t.plannedDate]||0)+(Number(t.effortHours)||0); (list[t.plannedDate]=list[t.plannedDate]||[]).push(t); });
     window._calHrs=hrs; window._calList=list;
     renderWorkloadCalendar();
+    await loadCalMeetings();
   }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
 }
-function shiftCal(n){ calMonthOffset+=n; calSelected=null; renderWorkloadCalendar(); }
+async function loadCalMeetings(){
+  if(taskViewUserId) return;
+  const b=new Date(); b.setDate(1); b.setMonth(b.getMonth()+calMonthOffset);
+  const f=toDateInputValue(new Date(b.getFullYear(),b.getMonth(),1)), t=toDateInputValue(new Date(b.getFullYear(),b.getMonth()+1,0));
+  const ok=await loadMeetings(f,t); const hint=document.getElementById('cal-connect-hint'); if(hint) hint.style.display=ok?'none':''; if(ok) renderWorkloadCalendar();
+}
+function shiftCal(n){ calMonthOffset+=n; calSelected=null; renderWorkloadCalendar(); loadCalMeetings(); }
 function pickCalDay(ds){ calSelected=calSelected===ds?null:ds; renderWorkloadCalendar(); }
 function renderWorkloadCalendar(){
   const el=document.getElementById('task-calendar-body'); if(!el) return;
@@ -4439,18 +4442,86 @@ function renderWorkloadCalendar(){
     const ds=toDateInputValue(new Date(y,m,day)), u=hrs[ds]||0, c=loadColor(u), past=ds<today, sel=ds===calSelected;
     cells+=`<div onclick="pickCalDay('${ds}')" title="${u}h planned" style="cursor:pointer;border:1.5px solid ${sel?'#004880':ds===today?'#1B6FE4':'var(--gray-200)'};border-radius:7px;padding:3px 5px;min-height:44px;background:${u?c+'12':'#fff'};opacity:${past&&!u?.55:1}">
       <div style="font-size:10px;color:var(--gray-600);font-weight:${ds===today?800:500}">${day}</div>
-      ${u?`<div style="height:4px;border-radius:2px;background:var(--gray-200);margin:3px 0 2px"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div>`:''}</div>`;
+      ${u?`<div style="height:4px;border-radius:2px;background:var(--gray-200);margin:3px 0 2px"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div>`:''}${(window._meetings[ds]||[]).length?`<div style="font-size:9.5px;color:#92400E">📅 ${(window._meetings[ds]||[]).length}</div>`:''}</div>`;
   }
   let detail='';
   if(calSelected){
     const ts=list[calSelected]||[], u=hrs[calSelected]||0;
     detail=`<div style="margin-top:10px;background:var(--gray-50);border-radius:8px;padding:10px 12px"><div style="font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px">${new Date(calSelected+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long'})} — ${u}h of ${DAY_CAP}h planned · <span style="color:${loadColor(u)}">${Math.max(0,DAY_CAP-u)}h free</span></div>`+
-      (ts.length?ts.map(t=>`<div style="display:flex;gap:8px;font-size:11.5px;padding:4px 0;border-top:1px dashed var(--gray-200)"><span style="flex:1">${escapeHtml(t.title)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?` <span style="color:#4338CA">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}</span><span style="color:var(--gray-500)">${t.status==='done'?'Completed':t.status==='in_progress'?'In progress':'To do'}</span><b>${t.effortHours||0}h</b></div>`).join(''):'<div style="font-size:11.5px;color:var(--gray-500)">Nothing planned — the whole 8h is free.</div>')+'</div>';
+      ((window._meetings[calSelected]||[]).length?`<div style="font-size:11.5px;color:#92400E;margin:2px 0 4px">📅 ${(window._meetings[calSelected]).map(e=>e.allDay?escapeHtml(e.title)+' (all day)':e.startTime+'–'+e.endTime+' '+escapeHtml(e.title)).join(' · ')}</div>`:'')+(ts.length?ts.map(t=>`<div style="display:flex;gap:8px;font-size:11.5px;padding:4px 0;border-top:1px dashed var(--gray-200)"><span style="flex:1">${escapeHtml(t.title)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?` <span style="color:#4338CA">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}</span><span style="color:var(--gray-500)">${t.status==='done'?'Completed':t.status==='in_progress'?'In progress':'To do'}</span><b>${t.effortHours||0}h</b></div>`).join(''):'<div style="font-size:11.5px;color:var(--gray-500)">Nothing planned — the whole 8h is free.</div>')+'</div>';
   }
   el.innerHTML=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:12px" onclick="shiftCal(-1)">‹</button><div style="font-weight:700;font-size:12.5px;color:var(--navy);min-width:130px;text-align:center">${base.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</div><button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:12px" onclick="shiftCal(1)">›</button>
     <span style="font-size:10.5px;color:var(--gray-500);margin-left:auto"><b style="color:#16A34A">●</b> under 6h <b style="color:#D97706">●</b> 6–8h <b style="color:#DC2626">●</b> full (8h)</span></div>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;max-width:640px"><div style="display:contents">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(w=>`<div style="font-size:9.5px;text-transform:uppercase;color:var(--gray-500);text-align:center">${w}</div>`).join('')}</div>${cells}</div>${detail}`;
 }
+
+
+// ── Outlook calendar (read-only link) and meeting warnings ───────────────────
+window._meetings={};      // date -> [meetings]
+window._calConnected=false;
+async function renderCalendarConnectCard(note){
+  const el=document.getElementById('calendar-connect-card'); if(!el) return;
+  let st={connected:false}; try{ st=await api('/api/calendar/status'); }catch{}
+  window._calConnected=!!st.connected;
+  el.innerHTML=`<div class="card-title">📅 Outlook calendar</div>
+    ${note?`<div style="font-size:12px;color:#065F46;background:#F0FDF4;border-radius:6px;padding:7px 10px;margin-bottom:8px">${escapeHtml(note)}</div>`:''}
+    ${st.connected?`<div style="font-size:12.5px;color:var(--gray-700);margin-bottom:10px">Connected to <b>${escapeHtml(st.host)}</b>. The planner warns you about meetings on the days you plan, and 15 minutes before a meeting starts while the system is open. It only reads your calendar.</div>
+      <button class="btn-secondary" style="width:auto;padding:7px 14px;font-size:12px" onclick="disconnectCalendar()">Disconnect calendar</button>`
+    :`<div style="font-size:12.5px;color:var(--gray-700);line-height:1.6;margin-bottom:10px">Paste the link to your published Outlook calendar and the planner will show your meetings and warn you before they start. It is read only; nothing is changed in Outlook.
+      <ol style="margin:8px 0 0 18px;padding:0;font-size:12px;color:var(--gray-600)"><li>In Outlook on the web: <b>Settings → Calendar → Shared calendars</b>.</li><li>Under <b>Publish a calendar</b>, choose your calendar and <b>Can view all details</b>, then <b>Publish</b>.</li><li>Copy the <b>ICS</b> link and paste it below.</li></ol>
+      <div style="font-size:11px;color:var(--gray-500);margin-top:6px">If Publish is missing, your organisation's admin has switched it off — ask them to allow calendar publishing. Treat the link like a password: anyone holding it can read your calendar.</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="form-input" id="cal-url" type="text" placeholder="https://outlook.office365.com/owa/calendar/.../calendar.ics" style="flex:1;min-width:260px"><button class="btn-primary" style="width:auto;padding:8px 18px;font-size:12px" onclick="connectCalendar()">Connect</button></div>
+      <div id="cal-error" style="color:var(--red);font-size:12px;margin-top:6px;display:none"></div>`}`;
+}
+async function connectCalendar(){
+  const url=document.getElementById('cal-url').value.trim(), err=document.getElementById('cal-error');
+  err.style.display='none';
+  if(!url){ err.textContent='Paste your calendar link first'; err.style.display='block'; return; }
+  try{ const r=await api('/api/calendar/connect','PUT',{url}); await renderCalendarConnectCard('Connected — found '+r.upcoming+' meeting'+(r.upcoming===1?'':'s')+' in the next 14 days.'); startMeetingAlerts(true); }
+  catch(e){ err.textContent=e.message; err.style.display='block'; }
+}
+async function disconnectCalendar(){
+  if(!confirm('Disconnect your Outlook calendar?')) return;
+  try{ await api('/api/calendar','DELETE'); window._meetings={}; stopMeetingAlerts(); renderCalendarConnectCard('Calendar disconnected.'); }catch(e){ toast('⚠ '+e.message); }
+}
+async function loadMeetings(from,to){
+  try{
+    const r=await api('/api/calendar/events?from='+from+'&to='+to);
+    window._calConnected=!!r.connected;
+    const m={}; (r.events||[]).forEach(e=>(m[e.date]=m[e.date]||[]).push(e));
+    Object.assign(window._meetings, Object.fromEntries(Object.keys(m).map(k=>[k,m[k]])));
+    // days in range with no meetings must be cleared
+    for(let d=new Date(from+'T00:00:00'); toDateInputValue(d)<=to; d.setDate(d.getDate()+1)){ const k=toDateInputValue(d); if(!m[k]) delete window._meetings[k]; }
+    return r.connected;
+  }catch{ return false; }
+}
+const meetingHours=ds=>(window._meetings[ds]||[]).filter(e=>!e.allDay&&!e.free).reduce((a,e)=>a+(e.hours||0),0);
+function meetingsLine(ds){
+  const ms=(window._meetings[ds]||[]); if(!ms.length) return '';
+  const timed=ms.filter(e=>!e.allDay), hrs=meetingHours(ds);
+  return `<div style="font-size:11px;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:6px 8px;margin-top:6px">📅 <b>${timed.length} meeting${timed.length===1?'':'s'}${hrs?' · '+hrs+'h':''}</b> on this day${hrs?` — only about ${Math.max(0,DAY_CAP-hrs)}h is really free for tasks`:''}<br>${ms.map(e=>e.allDay?escapeHtml(e.title)+' (all day)':`${e.startTime}–${e.endTime} ${escapeHtml(e.title)}`).join('<br>')}</div>`;
+}
+// Warn shortly before a meeting starts (while the system is open).
+let _alertTimer=null, _alertedMeetings={}, _todayMeetings=[];
+async function refreshTodayMeetings(){
+  const today=toDateInputValue(new Date());
+  try{ const r=await api('/api/calendar/events?from='+today+'&to='+today); _todayMeetings=(r.events||[]).filter(e=>!e.allDay&&e.startMs); if(!r.connected) stopMeetingAlerts(); }catch{}
+}
+function checkMeetingAlerts(){
+  const now=Date.now();
+  _todayMeetings.forEach(e=>{
+    const mins=Math.round((e.startMs-now)/60000), key=e.startMs+e.title;
+    if(mins<=15&&mins>=0&&!_alertedMeetings[key]){ _alertedMeetings[key]=1; toast('📅 Meeting in '+(mins||'less than 1')+' min: '+e.title+' ('+e.startTime+')'); }
+  });
+}
+async function startMeetingAlerts(force){
+  if(_alertTimer&&!force) return;
+  try{ const st=await api('/api/calendar/status'); window._calConnected=!!st.connected; if(!st.connected) return; }catch{ return; }
+  stopMeetingAlerts();
+  await refreshTodayMeetings(); checkMeetingAlerts();
+  _alertTimer=setInterval(()=>{ checkMeetingAlerts(); if(new Date().getMinutes()%15===0) refreshTodayMeetings(); },60000);
+}
+function stopMeetingAlerts(){ if(_alertTimer){ clearInterval(_alertTimer); _alertTimer=null; } _todayMeetings=[]; }
 
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
@@ -5688,7 +5759,9 @@ async function loadProfile() {
         ${row('Member since', me.createdAt ? new Date(me.createdAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '—')}
         ${row('Last login', me.lastLogin ? new Date(me.lastLogin).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '—')}
       </div>
+      <div class="card" id="calendar-connect-card" style="margin-top:14px"></div>
       <div style="font-size:11px;color:var(--gray-400);margin-top:8px">If your role, access level or department look wrong here, ask your admin to correct it in Administration — the change takes effect on your very next action, no re-login needed.</div>`;
+    renderCalendarConnectCard();
   } catch(e) {
     el.innerHTML = `<div style="text-align:center;padding:40px;color:var(--red);font-size:13px">${e.message}</div>`;
   }
