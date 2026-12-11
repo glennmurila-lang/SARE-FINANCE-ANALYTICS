@@ -1376,7 +1376,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
                 <span style="color:var(--red)">✘ “Work on accruals”</span>
               </div>
               <div>
-                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">2 · Say how it moves the company</div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">2 · State the impact and value</div>
                 Every task must answer: <em>what does the company gain?</em> Money saved or earned, a risk avoided, time freed, a decision made possible. Use a number when you can.
               </div>
               <div>
@@ -1391,11 +1391,25 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
                 <span style="color:var(--gray-500)">If everything is red, nothing is.</span>
               </div>
               <div>
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">★ Big goals: core + secondary tasks</div>
+                Make the goal a <strong>core task</strong> with a start and end date, then add the <strong>secondary tasks</strong> that deliver it. Your progress is checked against the timeline: done tasks vs time used.
+              </div>
+              <div>
                 <div style="font-weight:700;color:var(--navy);margin-bottom:4px">5 · One task, one day, one deliverable</div>
                 Pin it to the day you will do it. Move it to <strong>Done</strong> only when the result exists — your efficiency is measured on what you finished in the week you planned it.
               </div>
             </div>
           </details>
+          <div class="card" id="core-tasks-card" style="margin-bottom:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+              <div>
+                <div class="card-title" style="margin-bottom:2px">★ Core tasks</div>
+                <div style="font-size:11px;color:var(--gray-500)">Your bigger goals. Each has a start and end date, and its progress is flagged against the timeline.</div>
+              </div>
+              <button class="btn-primary" id="add-core-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddCore()">+ Add core task</button>
+            </div>
+            <div id="core-tasks-list"></div>
+          </div>
           <div class="card" style="margin-bottom:14px" id="tasktrend-card-mine">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
               <div>
@@ -4009,6 +4023,7 @@ async function loadTaskViewUserOptions() {
 }
 
 async function loadMyTasksBoard() {
+  await loadCoreTasks();
   const board = document.getElementById('tasks-board');
   board.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
   const summaryEl = document.getElementById('tasks-range-summary');
@@ -4079,12 +4094,12 @@ function taskCardHtml(t, status, readOnly) {
   window._taskCache=window._taskCache||{}; window._taskCache[t.id]=t;
   return `
     <div style="border:1px solid var(--gray-100);border-left:4px solid ${pm.color};border-radius:8px;padding:9px 10px;background:#fff">
-      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
+      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Secondary task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
         <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
         ${dayLabel ? `<span style="font-size:9.5px;font-weight:700;color:#1B6FE4;background:#EBF5FF;padding:2px 6px;border-radius:10px;white-space:nowrap;flex-shrink:0">${dayLabel}</span>` : ''}
       </div>
-      ${t.impact ? `<div style="font-size:11px;color:#065F46;background:#F0FDF9;border-radius:6px;padding:4px 7px;margin-top:5px;word-break:break-word">🎯 ${escapeHtml(t.impact)}</div>` : `<div style="font-size:10.5px;color:var(--gray-400);margin-top:5px">🎯 No impact stated</div>`}
+      ${t.impact ? `<div style="font-size:11px;color:#065F46;background:#F0FDF9;border-radius:6px;padding:4px 7px;margin-top:5px;word-break:break-word">🎯 <strong>Impact &amp; value:</strong> ${escapeHtml(t.impact)}</div>` : `<div style="font-size:10.5px;color:var(--gray-400);margin-top:5px">🎯 No impact and value stated</div>`}
       ${t.description ? `<div style="font-size:11.5px;color:var(--gray-600);margin-top:3px;word-break:break-word">${escapeHtml(t.description)}</div>` : ''}
       ${t.assignedByName ? `<div style="font-size:10px;color:#D97706;margin-top:4px">📌 Assigned by ${escapeHtml(t.assignedByName)}</div>` : ''}
       ${readOnly ? `<div style="font-size:10px;color:var(--gray-400);margin-top:6px">${t.completedAt ? 'Done ' + new Date(t.completedAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short'}) : ''}</div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
@@ -4117,6 +4132,129 @@ async function deleteTask(id) {
 // clamped to that week's Mon–Sun) so "what's planned for each day" is explicit,
 // not just "sometime this week". Managers additionally get an "Assign to" field
 // to put a task directly on a team member's board.
+
+// ── Core tasks (a bigger goal with a timeline) and their secondary tasks ─────
+const CORE_STATE_META={
+  on_track:{label:'On track',color:'#16A34A',bg:'#F0FDF4'},
+  at_risk:{label:'At risk',color:'#D97706',bg:'#FFFBEB'},
+  behind:{label:'Behind',color:'#DC2626',bg:'#FEF2F2'},
+  overdue:{label:'Overdue',color:'#991B1B',bg:'#FEE2E2'},
+  not_started:{label:'Not started',color:'#6B7280',bg:'#F3F4F6'},
+  complete:{label:'Complete',color:'#1D4ED8',bg:'#EFF6FF'}
+};
+let coreOpen={};
+async function loadCoreTasks(){
+  const el=document.getElementById('core-tasks-list'); if(!el) return;
+  const viewingOther=!!taskViewUserId;
+  const addBtn=document.getElementById('add-core-btn'); if(addBtn) addBtn.style.display=viewingOther?'none':'';
+  try{
+    const cores=await api('/api/core-tasks'+(viewingOther?'?userId='+encodeURIComponent(taskViewUserId):''));
+    window._coreCache={}; cores.forEach(c=>window._coreCache[c.id]=c);
+    if(!cores.length){ el.innerHTML='<div style="font-size:12px;color:var(--gray-500);padding:8px 0">'+(viewingOther?'No core tasks yet.':'No core tasks yet. Add one for a goal that takes more than a day, then plan the secondary tasks that deliver it.')+'</div>'; return; }
+    const active=cores.filter(c=>!c.completedAt), done=cores.filter(c=>c.completedAt).slice(0,5);
+    el.innerHTML=[...active,...done].map(c=>coreCardHtml(c,viewingOther)).join('');
+  }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
+}
+function fmtYmd(ymd){ return new Date(ymd+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short'}); }
+function coreCardHtml(c,readOnly){
+  const p=c.progress, m=CORE_STATE_META[p.state]||CORE_STATE_META.on_track, pm=TASK_PRIORITY_META[c.priority]||TASK_PRIORITY_META.good_to_do;
+  const open=!!coreOpen[c.id];
+  const stIcon={todo:'○',in_progress:'◐',done:'●'};
+  const secs=c.secondaries.map(t=>`<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;padding:4px 0;border-top:1px dashed var(--gray-200)">
+      <span style="color:${t.status==='done'?'#16A34A':t.status==='in_progress'?'#D97706':'var(--gray-400)'};font-size:13px">${stIcon[t.status]||'○'}</span>
+      <span style="flex:1;${t.status==='done'?'text-decoration:line-through;color:var(--gray-500)':''}">${escapeHtml(t.title)}</span>
+      ${priorityFlagHtml(t.priority)}
+      <span style="color:var(--gray-500);white-space:nowrap">${t.plannedDate?fmtYmd(t.plannedDate):''}</span></div>`).join('');
+  return `<div style="border:1px solid var(--gray-200);border-left:5px solid ${m.color};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:#fff">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+      <div style="min-width:0;flex:1">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px">${priorityFlagHtml(c.priority)}<span style="font-size:10px;font-weight:700;color:${m.color};background:${m.bg};border:1px solid ${m.color}44;padding:1px 9px;border-radius:10px">${m.label}</span><span style="font-size:10.5px;color:var(--gray-500)">📅 ${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)}${p.state==='complete'||p.daysLeft<0?'':` · ${p.daysLeft} day${p.daysLeft===1?'':'s'} left`}</span>${c.assignedByName?`<span style="font-size:10px;color:#D97706">📌 Set by ${escapeHtml(c.assignedByName)}</span>`:''}</div>
+        <div style="font-weight:700;font-size:14px;color:var(--navy);word-break:break-word">${escapeHtml(c.title)}</div>
+        <div style="font-size:11.5px;color:#065F46;background:#F0FDF9;border-radius:6px;padding:4px 8px;margin-top:5px"><strong>Impact &amp; value:</strong> ${escapeHtml(c.impact)}</div>
+      </div>
+      ${readOnly?'':`<div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${c.completedAt?`<button class="tbl-btn" onclick="completeCore('${c.id}',false)">↺ Reopen</button>`:`<button class="tbl-btn" onclick="openAddTask('${c.id}')">+ Secondary task</button><button class="tbl-btn" style="${p.readyToComplete?'background:#16A34A;color:#fff;border-color:#16A34A':''}" onclick="completeCore('${c.id}',true)">✓ Mark complete</button>`}
+        <button class="tbl-btn" onclick="openEditCore('${c.id}')">✎</button><button class="tbl-btn red" onclick="deleteCore('${c.id}')">🗑</button></div>`}
+    </div>
+    <div style="margin-top:10px">
+      <div style="position:relative;height:12px;background:var(--gray-100);border-radius:6px;overflow:visible">
+        <div style="height:100%;width:${p.progressPct}%;background:${m.color};border-radius:6px"></div>
+        <div title="Time used: ${p.timePct}%" style="position:absolute;left:${p.timePct}%;top:-4px;width:2px;height:20px;background:#0b1929;opacity:.7"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--gray-600);margin-top:5px">
+        <span><strong>${p.progressPct}%</strong> done · ${p.done}/${p.total} secondary task${p.total===1?'':'s'}${p.inProgress?` · ${p.inProgress} in progress`:''}</span>
+        <span>│ marks time used: <strong>${p.timePct}%</strong></span>
+      </div>
+      <div style="font-size:11.5px;color:${m.color};font-weight:600;margin-top:3px">${escapeHtml(p.message)}${p.readyToComplete?' All secondary tasks are done — mark the core task complete.':''}</div>
+    </div>
+    <div style="margin-top:6px"><a href="#" onclick="coreOpen['${c.id}']=!coreOpen['${c.id}'];loadCoreTasks();return false" style="font-size:11px;color:var(--blue);font-weight:600;text-decoration:none">${open?'▾ Hide':'▸ Show'} secondary tasks (${p.total})</a>
+      ${open?`<div style="margin-top:6px">${secs||'<div style="font-size:11.5px;color:var(--gray-500);padding:4px 0">No secondary tasks yet.</div>'}</div>`:''}</div>
+  </div>`;
+}
+async function openAddCore(){
+  const canAssign=!!window._canSeeManagerFeatures;
+  let teamOptions='';
+  if(canAssign){ try{ const data=await api('/api/dept/members?scope=mine'); teamOptions=data.filter(m=>m.id!==USER?.id&&m.active!==false).map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join(''); }catch{} }
+  const today=toDateInputValue(new Date());
+  document.getElementById('modal-title').textContent='Add a core task';
+  document.getElementById('modal-sub').textContent='A bigger goal with a timeline. You will add its secondary tasks after.';
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`
+    <div class="form-group"><label class="form-label">Core task — the goal you will deliver</label><input class="form-input" id="core-title" type="text" placeholder="e.g. Close FY2026 books with a clean audit file"></div>
+    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="core-impact" type="text" placeholder="e.g. Audit signed off by 31 Jan; avoids KES 300k penalties"></div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1"><label class="form-label">Start date</label><input class="form-input" id="core-start" type="date" value="${today}"></div>
+      <div class="form-group" style="flex:1"><label class="form-label">End date</label><input class="form-input" id="core-end" type="date" min="${today}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
+    ${canAssign?`<div class="form-group"><label class="form-label">Assign to</label><select class="form-select" id="core-owner"><option value="">Myself</option>${teamOptions}</select></div>`:''}`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitCore()">Add core task</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+function openEditCore(id){
+  const c=(window._coreCache||{})[id]; if(!c) return;
+  document.getElementById('modal-title').textContent='Edit core task';
+  document.getElementById('modal-sub').textContent=c.title;
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`
+    <div class="form-group"><label class="form-label">Core task</label><input class="form-input" id="core-title" type="text" value="${escapeHtml(c.title)}"></div>
+    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="core-impact" type="text" value="${escapeHtml(c.impact)}"></div>
+    <div style="display:flex;gap:10px">
+      <div class="form-group" style="flex:1"><label class="form-label">Start date</label><input class="form-input" id="core-start" type="date" value="${c.startDate}"></div>
+      <div class="form-group" style="flex:1"><label class="form-label">End date</label><input class="form-input" id="core-end" type="date" value="${c.endDate}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Priority</label>${priorityPickerHtml(c.priority)}</div>`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitCore('${id}')">Save</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function submitCore(id){
+  const err=m=>{document.getElementById('modal-error').textContent=m;document.getElementById('modal-error').style.display='block';};
+  const title=document.getElementById('core-title').value.trim(), impact=document.getElementById('core-impact').value.trim();
+  const startDate=document.getElementById('core-start').value, endDate=document.getElementById('core-end').value;
+  const priority=document.getElementById('task-prio-picker').dataset.value;
+  const ownerSel=document.getElementById('core-owner'); const ownerId=ownerSel&&ownerSel.value?ownerSel.value:undefined;
+  if(!title) return err('Give the core task a title');
+  if(impact.length<5) return err('Fill in the Impact and value — what does the company gain?');
+  if(!startDate||!endDate) return err('Set a start date and an end date');
+  if(endDate<startDate) return err('The end date must be on or after the start date');
+  if(!priority) return err('Choose a priority flag');
+  try{
+    const body={title,impact,startDate,endDate,priority}; if(ownerId) body.ownerId=ownerId;
+    await api(id?'/api/core-tasks/'+id:'/api/core-tasks',id?'PUT':'POST',body);
+    closeModal(); toast(id?'✅ Core task updated':(ownerId?'✅ Core task assigned':'✅ Core task added — now add its secondary tasks'));
+    if(!ownerId) loadCoreTasks();
+  }catch(e){ err(e.message); }
+}
+async function completeCore(id,complete){
+  try{ await api('/api/core-tasks/'+id,'PUT',{complete}); loadCoreTasks(); }catch(e){ toast('⚠ '+e.message); }
+}
+async function deleteCore(id){
+  const c=(window._coreCache||{})[id];
+  if(!confirm('Delete the core task "'+(c?c.title:'')+'"? Its secondary tasks stay on your board as ordinary tasks.')) return;
+  try{ const res=await api('/api/core-tasks/'+id,'DELETE'); if(res.pending) toast(res.message||'Deletion requires manager approval — request sent.'); loadCoreTasks(); }
+  catch(e){ toast('⚠ '+e.message); }
+}
+
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
     ['urgent','important','good_to_do'].map(k=>{const m=TASK_PRIORITY_META[k];const on=current===k;
@@ -4126,8 +4264,8 @@ function pickTaskPriority(k){
   const box=document.getElementById('task-prio-picker'); box.dataset.value=k;
   box.querySelectorAll('button').forEach(b=>{const m=TASK_PRIORITY_META[b.dataset.k];const on=b.dataset.k===k;b.style.borderColor=on?m.color:'var(--gray-200)';b.style.background=on?m.bg:'#fff';});
 }
-async function openAddTask() {
-  if (taskWeekIsLocked(taskWeekOffset)) {
+async function openAddTask(presetCoreId) {
+  if (!presetCoreId && taskWeekIsLocked(taskWeekOffset)) {
     toast("⚠ This week is already over — switch to the current week or a later one to plan a task.");
     return;
   }
@@ -4149,13 +4287,17 @@ async function openAddTask() {
   const earliestPickable = today > monday ? today : monday;
   const defaultDate = (today >= monday && today <= sunday) ? today : monday;
 
-  document.getElementById('modal-title').textContent = 'Add a task';
-  document.getElementById('modal-sub').textContent = 'For the week of '+weekLabelForOffset(taskWeekOffset)+'.';
+  let myCores = [];
+  try { myCores = (await api('/api/core-tasks')).filter(c => !c.completedAt); } catch {}
+  const presetCore = presetCoreId ? myCores.find(c => c.id === presetCoreId) : null;
+  document.getElementById('modal-title').textContent = presetCore ? 'Add a secondary task' : 'Add a task';
+  document.getElementById('modal-sub').textContent = presetCore ? ('Under core task: '+presetCore.title) : 'For the week of '+weekLabelForOffset(taskWeekOffset)+'.';
   document.getElementById('modal-error').style.display = 'none';
   document.getElementById('modal-body').innerHTML = `
-    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Write the <strong>result</strong>, say how it <strong>moves the company</strong>, estimate the <strong>effort</strong>, then flag it honestly. (Full guide above the board.)</div>
+    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Write the <strong>result</strong>, state its <strong>impact and value</strong>, estimate the <strong>effort</strong>, then flag it honestly. (Full guide above the board.)</div>
+    ${myCores.length ? `<div class="form-group"><label class="form-label">Part of a core task? <span style="font-weight:400;color:var(--gray-400)">(makes this a secondary task)</span></label><select class="form-select" id="task-core" onchange="onTaskCoreChange()"><option value="">— No, a standalone task —</option>${myCores.map(c=>`<option value="${c.id}" data-start="${c.startDate}" data-end="${c.endDate}" ${presetCore&&presetCore.id===c.id?'selected':''}>★ ${escapeHtml(c.title)} (${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)})</option>`).join('')}</select></div>` : ''}
     <div class="form-group"><label class="form-label">Task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
-    <div class="form-group"><label class="form-label">How does this move the company forward?</label><input class="form-input" id="task-impact" type="text" placeholder="e.g. Avoids a KES 150k double-accrual; lets Finance close on time"></div>
+    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="task-impact" type="text" placeholder="e.g. Avoids a KES 150k double-accrual; Finance closes on time"></div>
     <div style="display:flex;gap:10px">
       <div class="form-group" style="flex:1"><label class="form-label">Estimated effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" placeholder="e.g. 3"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
@@ -4168,6 +4310,18 @@ async function openAddTask() {
   `;
   document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddTask()">Add task</button>`;
   document.getElementById('modal-overlay').style.display = 'flex';
+  if (presetCore) onTaskCoreChange();
+}
+// Choosing a core task limits the day picker to that core task's start–end window.
+function onTaskCoreChange() {
+  const sel = document.getElementById('task-core'), date = document.getElementById('task-date'); if (!sel || !date) return;
+  const opt = sel.options[sel.selectedIndex];
+  if (!opt || !opt.value) { return; }
+  const today = toDateInputValue(new Date());
+  const min = opt.dataset.start > today ? opt.dataset.start : today;
+  date.min = min; date.max = opt.dataset.end;
+  if (date.value < min) date.value = min;
+  if (date.value > opt.dataset.end) date.value = opt.dataset.end;
 }
 
 function openEditTask(id){
@@ -4176,7 +4330,7 @@ function openEditTask(id){
   document.getElementById('modal-sub').textContent=t.title;
   document.getElementById('modal-error').style.display='none';
   document.getElementById('modal-body').innerHTML=`
-    <div class="form-group"><label class="form-label">How does this move the company forward?</label><input class="form-input" id="task-impact" type="text" value="${escapeHtml(t.impact||'')}"></div>
+    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="task-impact" type="text" value="${escapeHtml(t.impact||'')}"></div>
     <div style="display:flex;gap:10px">
       <div class="form-group" style="flex:1"><label class="form-label">Effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" value="${t.effortHours??''}"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml(t.priority||'good_to_do')}</div>
@@ -4189,7 +4343,7 @@ async function submitEditTask(id){
   const eff=document.getElementById('task-effort').value;
   const priority=document.getElementById('task-prio-picker').dataset.value;
   const err=m=>{document.getElementById('modal-error').textContent=m;document.getElementById('modal-error').style.display='block';};
-  if(impact.length<5) return err('Say how this task moves the company forward');
+  if(impact.length<5) return err('Fill in the Impact and value');
   if(!priority) return err('Choose a priority flag');
   try{ await api('/api/tasks/'+id,'PUT',{impact,priority,effortHours:eff===''?null:Number(eff)}); closeModal(); loadMyTasksBoard(); }
   catch(e){ err(e.message); }
@@ -4203,7 +4357,7 @@ async function submitAddTask() {
   const priority = document.getElementById('task-prio-picker').dataset.value;
   const modalErr = m => { document.getElementById('modal-error').textContent = m; document.getElementById('modal-error').style.display = 'block'; };
   if (!title) return modalErr('Title is required');
-  if (impact.length < 5) return modalErr('Say how this task moves the company forward — what result will it deliver?');
+  if (impact.length < 5) return modalErr('Fill in the Impact and value — what result will this deliver for the company?');
   if (!priority) return modalErr('Choose a priority flag: Urgent, Important or Good to do');
   const status = document.getElementById('task-status').value;
   const plannedDate = document.getElementById('task-date')?.value || '';
@@ -4212,6 +4366,7 @@ async function submitAddTask() {
   if (!title) { document.getElementById('modal-error').textContent = 'Title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   try {
     const body = { title, description, status, priority, impact, weekKey: weekKeyForOffset(taskWeekOffset) };
+    const coreSel = document.getElementById('task-core'); if (coreSel && coreSel.value) body.coreId = coreSel.value;
     if (effortHours !== '') body.effortHours = Number(effortHours);
     if (plannedDate) body.plannedDate = plannedDate;
     if (ownerId) body.ownerId = ownerId;
