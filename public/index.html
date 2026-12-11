@@ -4343,6 +4343,36 @@ async function loadTaskOutlook(){
   }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
 }
 
+
+// ── Collapsible cards (Core tasks, Performance & outlook, trend charts) ─────
+const COLLAPSIBLE_CARDS=['core-tasks-card','task-outlook-card','tasktrend-card-mine','tasktrend-card-team'];
+function collapsedSet(){ try{ return JSON.parse(localStorage.getItem('sare_collapsed')||'[]'); }catch{ return []; } }
+function applyCollapse(id){
+  const card=document.getElementById(id); if(!card) return;
+  const closed=collapsedSet().includes(id);
+  [...card.children].forEach((c,i)=>{ if(i>0) c.style.display=closed?'none':''; });
+  const b=card.querySelector('.collapse-btn'); if(b){ b.textContent=closed?'▸':'▾'; b.title=closed?'Expand':'Collapse'; }
+}
+function toggleCollapse(id){
+  let s=collapsedSet(); s=s.includes(id)?s.filter(x=>x!==id):[...s,id];
+  try{ localStorage.setItem('sare_collapsed',JSON.stringify(s)); }catch{}
+  applyCollapse(id);
+}
+function initCollapsibles(){
+  COLLAPSIBLE_CARDS.forEach(id=>{
+    const card=document.getElementById(id); if(!card||card.querySelector('.collapse-btn')) return;
+    const title=card.querySelector('.card-title'); if(!title) return;
+    const b=document.createElement('button'); b.className='collapse-btn'; b.type='button';
+    b.style.cssText='border:none;background:var(--gray-100);color:var(--navy);cursor:pointer;font-size:12px;width:22px;height:22px;border-radius:6px;margin-right:8px;font-family:inherit;vertical-align:middle';
+    b.onclick=e=>{ e.stopPropagation(); toggleCollapse(id); };
+    title.insertBefore(b,title.firstChild);
+    // Clicking the title text also toggles.
+    title.style.cursor='pointer'; title.addEventListener('click',()=>toggleCollapse(id));
+    applyCollapse(id);
+  });
+}
+document.addEventListener('DOMContentLoaded',initCollapsibles);
+
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
     ['urgent','important','good_to_do'].map(k=>{const m=TASK_PRIORITY_META[k];const on=current===k;
