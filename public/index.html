@@ -1105,7 +1105,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               <button class="topbar-btn primary" onclick="openAddRole()">＋ New role</button>
             </div>
             <div style="overflow-x:auto"><table class="admin-table">
-              <thead><tr><th>Role name</th><th>Sees all departments</th><th>Description</th><th>Users</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Role name</th><th>Sees all departments</th><th>Description</th><th>Users</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="roles-tbody"></tbody>
             </table></div>
           </div>
@@ -2998,7 +2998,7 @@ async function openAddUser(){
       <select class="form-select" id="m-title" onchange="syncAccessLevel()">${titles.map(t=>`<option value="${t.name}" data-level="${t.accessLevel}">${t.name}</option>`).join('')}</select>
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${roles.length?'':'<option value="">— Choose a role —</option>'}${roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
+      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${roles.filter(r=>r.active!==false).length?'':'<option value="">— Choose a role —</option>'}${roles.filter(r=>r.active!==false).map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
       ${roleAddBox()}
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
@@ -3093,7 +3093,7 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,tit
       ${title?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No title set yet — access stays as it is until you choose one.</div>'}
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${(role&&!roles.some(r=>r.name.toLowerCase()===String(role).toLowerCase()))?`<option value="${role}" selected>${role}</option>`:''}${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
+      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${role?`<option value="${role}" selected>${role}${(roles.find(r=>r.name.toLowerCase()===String(role).toLowerCase())||{}).active===false?' (inactive)':''}</option>`:''}${roles.filter(r=>r.active!==false&&r.name.toLowerCase()!==String(role).toLowerCase()).map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
       ${roleAddBox()}
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
@@ -3314,13 +3314,15 @@ async function loadRoles(){
     users.forEach(u=>{countMap[u.role]=(countMap[u.role]||0)+1;});
     const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
     document.getElementById('roles-tbody').innerHTML=roles.map(r=>`
-      <tr>
+      <tr style="${r.active===false?'opacity:.6':''}">
         <td><strong>${r.name}</strong></td>
         <td><span class="${r.canSeeAllDepts?'eye-yes':'eye-no'}">${r.canSeeAllDepts?'✓ Yes':'— No'}</span></td>
         <td style="font-size:12px;color:var(--gray-600)">${r.description||'—'}</td>
         <td style="font-size:12px;font-weight:600;color:var(--navy)">${countMap[r.name]||0}</td>
+        <td><span class="${r.active===false?'status-inactive':'status-active'}">${r.active===false?'● Inactive':'● Active'}</span></td>
         <td>
           <button class="tbl-btn" onclick="openEditRole('${r._id}','${r.name}','${r.accessLevel}',${r.canSeeAllDepts},'${(r.description||'').replace(/'/g,'')}')">Edit</button>
+          <button class="tbl-btn ${r.active===false?'':'red'}" onclick="toggleRoleActive('${r._id}','${r.name.replace(/'/g,'')}',${r.active!==false})">${r.active===false?'Activate':'Mark inactive'}</button>
           <button class="tbl-btn red" onclick="deleteRole('${r._id}','${r.name}')">Delete</button>
         </td>
       </tr>`).join('');
@@ -3385,6 +3387,12 @@ async function submitEditRole(id){
   catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
 
+async function toggleRoleActive(id,name,isActive){
+  const msg=isActive?`Mark "${name}" as inactive?\n\nPeople who already have this role keep it, but it can't be given to anyone new.`:`Make "${name}" active again?`;
+  if(!confirm(msg))return;
+  try{await api('/api/roles/'+id,'PUT',{active:!isActive});loadRoles();toast(isActive?'Role marked inactive':'Role is active again');}
+  catch(e){toast('Error: '+e.message);}
+}
 async function deleteRole(id,name){
   if(!confirm(`Delete role "${name}"?`))return;
   try{await api('/api/roles/'+id,'DELETE');loadRoles();toast('Role deleted');}
