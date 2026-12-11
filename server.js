@@ -41,6 +41,7 @@ const schedulesDb = Datastore.create({ filename: path.join(__dirname, 'data', 's
 const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'submissions.db'),...DS_OPTS });
 const accessRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'access_requests.db'), ...DS_OPTS });
 const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks.db'), ...DS_OPTS });
+const titlesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'titles.db'), ...DS_OPTS });
 const deletionRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletion_requests.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
@@ -338,7 +339,7 @@ async function sendEmail(to, subject, html) {
 // ── Seed ──────────────────────────────────────────────────────────────────────
 async function seed() {
   if (await db.count({}) === 0) {
-    await db.insert({ name:'SARE Admin', email:'admin@sare.africa', password:bcrypt.hashSync('@Sare 2026!',10), role:'admin', department:'Executive', accessLevel:'executive', org:'SARE Analytics', active:true, createdAt:new Date() });
+    await db.insert({ name:'SARE Admin', email:'admin@sare.africa', password:bcrypt.hashSync('@Sare 2026!',10), role:'admin', title:'Executive', department:'Executive', accessLevel:'executive', org:'SARE Analytics', active:true, createdAt:new Date() });
     console.log('Admin seeded');
   }
   if (await deptDb.count({}) === 0) {
@@ -368,6 +369,28 @@ async function seed() {
     for (const r of roles) await rolesDb.insert({ ...r, createdAt:new Date() });
     console.log('Roles seeded');
   }
+  // A user's TITLE is their level — it's what grants access. (Their ROLE is the
+  // job they do.) Each title carries the internal accessLevel it maps to, so every
+  // existing permission check keeps working unchanged. Admins can add more
+  // titles (Director, Associate, ...) on the Roles & Titles page.
+  if (await titlesDb.count({}) === 0) {
+    const titles = [
+      { name:'Junior',       accessLevel:'analyst',   description:'Entry level — own work and own department reports' },
+      { name:'Intermediate', accessLevel:'analyst',   description:'Experienced contributor — own work and own department reports' },
+      { name:'Senior',       accessLevel:'senior',    description:'Senior contributor — manager-level views of own department' },
+      { name:'Manager',      accessLevel:'manager',   description:'Manages a team — sees and approves for own department' },
+      { name:'Executive',    accessLevel:'executive', description:'Executive — all departments' },
+    ];
+    for (const t of titles) await titlesDb.insert({ ...t, createdAt:new Date() });
+    console.log('Titles seeded');
+  }
+  // Consultants (external / contract staff). Idempotent so existing deployments
+  // pick the role and title up without a reseed. A consultant is a normal member
+  // of their department at analyst level, flagged isConsultant on the user record.
+  if (!(await rolesDb.findOne({ name:'Consultant' })))
+    await rolesDb.insert({ name:'Consultant', accessLevel:'analyst', canSeeAllDepts:false, description:'External or contract consultant — added and tracked by a department manager', createdAt:new Date() });
+  if (!(await titlesDb.findOne({ name:'Consultant' })))
+    await titlesDb.insert({ name:'Consultant', accessLevel:'analyst', description:'External consultant — own work only, tracked by their department manager', createdAt:new Date() });
   // One-time repair for accounts created before normalizeRole() existed: anyone
   // whose role is "Admin" (capitalized, as the Roles page spells it) rather than
   // the literal lowercase 'admin' every admin/executive check compares against —
@@ -409,6 +432,7 @@ async function auth(req, res, next) {
     const liveUser = await db.findOne({ _id: decoded.id }, { password: 0 });
     if (!liveUser) return res.status(401).json({ error:'Account no longer exists — please sign in again' });
     if (liveUser.active === false) return res.status(401).json({ error:'This account has been disabled — please contact your admin' });
+    if (liveUser.isConsultant && liveUser.contractEnd && String(liveUser.contractEnd).slice(0,10) < new Date(Date.now()+3*3600000).toISOString().slice(0,10)) return res.status(401).json({ error:'Your consultancy contract has ended — please contact your manager' });
     req.user = {
       id: liveUser._id, email: liveUser.email, name: liveUser.name,
       role: liveUser.role, department: liveUser.department, accessLevel: liveUser.accessLevel,
@@ -505,7 +529,7 @@ async function getVisibleDepartments(user) {
 }
 
 function publicUser(user) {
-  return { id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave };
+  return { id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, title:user.title||null, org:user.org, onLeave: !!user.onLeave };
 }
 
 app.post('/api/auth/login', async (req,res) => {
@@ -520,6 +544,8 @@ app.post('/api/auth/login', async (req,res) => {
       return res.status(400).json({ error:'Invalid email or password' });
     if (!user.active)
       return res.status(403).json({ error:'Account disabled. Contact your admin.' });
+    if (user.isConsultant && user.contractEnd && String(user.contractEnd).slice(0,10) < new Date(Date.now()+3*3600000).toISOString().slice(0,10))
+      return res.status(403).json({ error:'Your consultancy contract has ended. Contact your manager.' });
 
     // If email isn't configured on this deployment, there is no way to deliver a
     // code — fall back to direct login rather than locking every user out (this is
@@ -647,7 +673,7 @@ app.post('/api/auth/register', async (req,res) => {
     if (password.length < 8) return res.status(400).json({ error:'Password must be at least 8 characters' });
     const existing = await db.findOne({ email:{ $regex:new RegExp(`^${email}$`,'i') } });
     if (existing) return res.status(409).json({ error:'Email already registered' });
-    const user = await db.insert({ name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10), role:'Analyst', department:'Operations', accessLevel:'analyst', org:org||'SARE Analytics', active:true, createdAt:new Date() });
+    const user = await db.insert({ name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10), role:'Analyst', title:'Junior', department:'Operations', accessLevel:'analyst', org:org||'SARE Analytics', active:true, createdAt:new Date() });
     const token = jwt.sign({ id:user._id, email:user.email, name:user.name, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org }, JWT_SECRET, { expiresIn:'7d' });
     res.json({ token, user:{ id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave } });
   } catch(e) { res.status(500).json({ error:e.message }); }
@@ -664,9 +690,16 @@ app.get('/api/users/me', auth, async (req,res) => {
   try {
     const user = await db.findOne({ _id: req.user.id }, { password: 0 });
     if (!user) return res.status(404).json({ error: 'Account not found' });
+    // Spell out WHY someone sees one department or all of them, since the access
+    // level label alone ("own department") can be overridden by the role's
+    // "All depts" setting — the two live on different Admin pages.
+    let visibility = { scope: 'own', reason: 'Your access level limits you to your own department.' };
+    if (isRealExec(user)) visibility = { scope: 'all', reason: 'Your access level is Executive, which covers every department.' };
+    else if (await hasOrgWideVisibility(user)) visibility = { scope: 'all', reason: `Your role "${user.role}" is set to "All depts" in Admin > Roles, which overrides the department limit of your access level.` };
     res.json({
+      visibility,
       id: user._id, name: user.name, email: user.email, role: user.role,
-      department: user.department, accessLevel: user.accessLevel, org: user.org,
+      department: user.department, accessLevel: user.accessLevel, title: user.title || null, org: user.org,
       active: user.active !== false, onLeave: !!user.onLeave,
       createdAt: user.createdAt, lastLogin: user.lastLogin
     });
@@ -711,6 +744,123 @@ app.delete('/api/departments/:id', auth, adminOnly, async (req,res) => {
     if (inUse > 0) return res.status(400).json({ error:`Cannot delete — ${inUse} user(s) are in this department` });
     await deptDb.remove({ _id:req.params.id });
     res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+// ── Titles (levels that grant access) ─────────────────────────────────────────
+const ACCESS_LEVELS = ['analyst','senior','manager','executive'];
+async function findTitle(name) {
+  return titlesDb.findOne({ name:{ $regex:new RegExp(`^${escapeRegex(String(name).trim())}$`,'i') } });
+}
+app.get('/api/titles', auth, async (req,res) => {
+  try { res.json((await titlesDb.find({})).sort((a,b) => ACCESS_LEVELS.indexOf(a.accessLevel) - ACCESS_LEVELS.indexOf(b.accessLevel) || a.createdAt - b.createdAt)); }
+  catch(e) { res.status(500).json({ error:e.message }); }
+});
+app.post('/api/titles', auth, adminOnly, async (req,res) => {
+  try {
+    const { name, accessLevel, description } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error:'Title name required' });
+    if (!ACCESS_LEVELS.includes(accessLevel)) return res.status(400).json({ error:'Choose the access this title grants' });
+    if (await findTitle(name)) return res.status(409).json({ error:'Title already exists' });
+    res.json(await titlesDb.insert({ name:name.trim(), accessLevel, description:description||'', createdAt:new Date() }));
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+// Changing what a title grants re-applies to everyone who holds it right away.
+app.put('/api/titles/:id', auth, adminOnly, async (req,res) => {
+  try {
+    const t = await titlesDb.findOne({ _id:req.params.id });
+    if (!t) return res.status(404).json({ error:'Not found' });
+    const { name, accessLevel, description } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error:'Title name required' });
+    if (!ACCESS_LEVELS.includes(accessLevel)) return res.status(400).json({ error:'Invalid access level' });
+    const clash = await findTitle(name);
+    if (clash && clash._id !== t._id) return res.status(409).json({ error:'Title already exists' });
+    await titlesDb.update({ _id:t._id }, { $set:{ name:name.trim(), accessLevel, description:description||'' } });
+    await db.update({ title:t.name }, { $set:{ title:name.trim(), accessLevel } }, { multi:true });
+    res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+app.delete('/api/titles/:id', auth, adminOnly, async (req,res) => {
+  try {
+    const t = await titlesDb.findOne({ _id:req.params.id });
+    if (!t) return res.status(404).json({ error:'Not found' });
+    const inUse = await db.count({ title:t.name });
+    if (inUse) return res.status(400).json({ error:`${inUse} user${inUse!==1?'s':''} ${inUse!==1?"currently hold":"currently holds"} this title — move them to another title first` });
+    await titlesDb.remove({ _id:t._id });
+    res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+// ── Consultants ────────────────────────────────────────────────────────────
+// A manager (or senior) can add external consultants to THEIR OWN department and
+// manage them, without needing admin rights. Consultants sit at analyst level, so
+// they only ever see their own work; because they belong to the department, the
+// normal department scoping already puts them in the manager's KPIs, tasks,
+// efficiency and reports views.
+async function consultantManagerScope(req, res) {
+  const user = req.user;
+  const isAdmin = user.role === 'admin';
+  const orgWide = await hasOrgWideVisibility(user);
+  const isSenior = ['senior','manager'].includes(user.accessLevel);
+  if (!isAdmin && !orgWide && !isSenior) { res.status(403).json({ error:'Manager level or above required' }); return null; }
+  return { isAdmin, orgWide, depts: (orgWide || isAdmin) ? null : await getVisibleDepartments(user) };
+}
+const cleanConsultant = u => ({ id:u._id, name:u.name, email:u.email, department:u.department, firm:u.firm||'', contractEnd:u.contractEnd||null, active:u.active!==false, lastLogin:u.lastLogin||null, createdAt:u.createdAt, createdByName:u.createdByName||null });
+
+app.get('/api/team/consultants', auth, async (req,res) => {
+  try {
+    const sc = await consultantManagerScope(req,res); if (!sc) return;
+    const q = { isConsultant:true };
+    if (sc.depts) q.department = { $in: sc.depts };
+    res.json((await db.find(q)).map(cleanConsultant).sort((a,b)=>a.name.localeCompare(b.name)));
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.post('/api/team/consultants', auth, async (req,res) => {
+  try {
+    const sc = await consultantManagerScope(req,res); if (!sc) return;
+    const { name, email, password, firm, contractEnd, sendWelcomeEmail } = req.body;
+    if (!name||!email||!password) return res.status(400).json({ error:'Name, email and password are required' });
+    if (String(password).length < 8) return res.status(400).json({ error:'Password must be at least 8 characters' });
+    // A manager can only add into their own department; org-wide users/admins may name one.
+    let department = req.user.department;
+    if ((sc.orgWide || sc.isAdmin) && req.body.department) department = req.body.department;
+    if (!department) return res.status(400).json({ error:'Department required' });
+    if (await db.findOne({ email:{ $regex:new RegExp('^'+escapeRegex(email)+'$','i') } }))
+      return res.status(409).json({ error:'Email already exists' });
+    const titleDoc = await findTitle('Consultant');
+    const user = await db.insert({
+      name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10),
+      role:'Consultant', title:'Consultant', accessLevel:(titleDoc?.accessLevel)||'analyst',
+      department, org:req.user.org||'SARE Analytics', active:true, createdAt:new Date(),
+      isConsultant:true, firm:firm||'', contractEnd:contractEnd||null,
+      createdById:req.user.id, createdByName:req.user.name
+    });
+    if (sendWelcomeEmail !== false) {
+      try { await sendEmail(email, 'Welcome to SARE Analytics — your login details', welcomeEmail(name, email, password, 'Consultant', department)); } catch(e) {}
+    }
+    res.json(cleanConsultant(user));
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.put('/api/team/consultants/:id', auth, async (req,res) => {
+  try {
+    const sc = await consultantManagerScope(req,res); if (!sc) return;
+    const c = await db.findOne({ _id:req.params.id });
+    if (!c || !c.isConsultant) return res.status(404).json({ error:'Consultant not found' });
+    if (sc.depts && !sc.depts.includes(c.department)) return res.status(403).json({ error:'That consultant is not in your department' });
+    const { name, firm, contractEnd, active, password } = req.body;
+    const update = {};
+    if (name) update.name = name;
+    if (typeof firm === 'string') update.firm = firm;
+    if (contractEnd !== undefined) update.contractEnd = contractEnd || null;
+    if (typeof active === 'boolean') update.active = active;
+    if (password) {
+      if (String(password).length < 8) return res.status(400).json({ error:'Password must be at least 8 characters' });
+      update.password = bcrypt.hashSync(password,10);
+    }
+    await db.update({ _id:c._id }, { $set:update });
+    res.json(cleanConsultant({ ...c, ...update }));
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
@@ -771,15 +921,20 @@ app.get('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, password, role, department, accessLevel, org, sendWelcomeEmail } = req.body;
+    const { name, email, password, role, title, department, accessLevel, org, sendWelcomeEmail } = req.body;
     if (!name||!email||!password) return res.status(400).json({ error:'Name, email, password required' });
     if (await db.findOne({ email:{ $regex:new RegExp(`^${email}$`,'i') } }))
       return res.status(409).json({ error:'Email already exists' });
     const roleDoc = await rolesDb.findOne({ name:role });
+    // The title (level) decides access; fall back to a raw accessLevel only for
+    // older callers that don't send one.
+    const titleDoc = title ? await findTitle(title) : null;
+    if (title && !titleDoc) return res.status(400).json({ error:'Unknown title' });
     const user = await db.insert({
       name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10),
       role:normalizeRole(role)||'Analyst', department:department||'Operations',
-      accessLevel:accessLevel||(roleDoc?.accessLevel)||'analyst',
+      title: titleDoc ? titleDoc.name : null,
+      accessLevel: titleDoc ? titleDoc.accessLevel : (accessLevel||(roleDoc?.accessLevel)||'analyst'),
       org:org||'SARE Analytics', active:true, createdAt:new Date()
     });
     if (sendWelcomeEmail !== false) {
@@ -791,9 +946,15 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.put('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, role, department, accessLevel, org, active, password, onLeave } = req.body;
+    const { name, email, role, title, department, accessLevel, org, active, password, onLeave } = req.body;
     const user = await db.findOne({ _id:req.params.id }, { password:0 });
     const update = { name, email:email?.toLowerCase(), role:normalizeRole(role), department, accessLevel, org, active };
+    if (title) {
+      const titleDoc = await findTitle(title);
+      if (!titleDoc) return res.status(400).json({ error:'Unknown title' });
+      update.title = titleDoc.name;
+      update.accessLevel = titleDoc.accessLevel;   // the title is what grants access
+    }
     if (typeof onLeave === 'boolean') {
       update.onLeave = onLeave;
       if (user && user.onLeave !== onLeave) update.leaveSince = onLeave ? new Date() : null;
@@ -856,7 +1017,7 @@ app.get('/api/dept/members', auth, async (req,res) => {
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const query = visibleDepts ? { department: { $in: visibleDepts } } : {};
     const users = await db.find(query, { password:0 });
-    res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
+    res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, title:u.title||null, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
