@@ -678,6 +678,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <button class="nav-item" onclick="gotoView('mykpis')"><span class="nav-icon">🏅</span>My Ratings & KPIs</button>
           <button class="nav-item" onclick="gotoView('workflows')"><span class="nav-icon">🔄</span>Submissions <span id="review-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-kpis" onclick="gotoView('kpis')"><span class="nav-icon">📊</span>Assignee KPIs</button>
+          <button class="nav-item" id="nav-consultants" onclick="gotoView('consultants')" style="display:none"><span class="nav-icon">🤝</span>Consultants</button>
           <button class="nav-item" id="nav-efficiency" onclick="gotoView('efficiency')" style="display:none"><span class="nav-icon">⚡</span>Team Efficiency</button>
           <button class="nav-item" id="nav-access" onclick="gotoView('access')" style="display:none"><span class="nav-icon">🔑</span>Access Requests <span id="access-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-deletions" onclick="gotoView('deletions')"><span class="nav-icon">🗑️</span>Deletion Requests <span id="deletion-badge" class="nav-badge" style="display:none">!</span></button>
@@ -1055,7 +1056,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div class="tab-row" style="margin-bottom:20px">
           <button class="tab-btn active" onclick="adminTab(this,'at-users')">👥 Users</button>
           <button class="tab-btn" onclick="adminTab(this,'at-depts')">🏢 Departments</button>
-          <button class="tab-btn" onclick="adminTab(this,'at-roles')">🎭 Roles</button>
+          <button class="tab-btn" onclick="adminTab(this,'at-roles')">🎭 Roles &amp; Titles</button>
           <button class="tab-btn" onclick="adminTab(this,'at-access')">🔐 Access Map</button>
         </div>
 
@@ -1070,7 +1071,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               </div>
             </div>
             <div style="overflow-x:auto"><table class="admin-table">
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Access</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Name</th><th>Email</th><th>Role (what they do)</th><th>Title (level)</th><th>Department</th><th>Access</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
               <tbody id="users-tbody"></tbody>
             </table></div>
           </div>
@@ -1100,12 +1101,22 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <div id="at-roles" style="display:none">
           <div class="card">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-              <div class="card-title" style="margin:0">Roles</div>
+              <div><div class="card-title" style="margin:0">Roles — what people do</div><div style="font-size:11px;color:var(--gray-500);margin-top:2px">The job or function (Financial Controller, Accountant, Auditor). Access is set by the person's Title below, not by their role.</div></div>
               <button class="topbar-btn primary" onclick="openAddRole()">＋ New role</button>
             </div>
             <div style="overflow-x:auto"><table class="admin-table">
-              <thead><tr><th>Role name</th><th>Access level</th><th>Sees all departments</th><th>Description</th><th>Users</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Role name</th><th>Sees all departments</th><th>Description</th><th>Users</th><th>Actions</th></tr></thead>
               <tbody id="roles-tbody"></tbody>
+            </table></div>
+          </div>
+          <div class="card" id="titles-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+              <div><div class="card-title" style="margin:0">Titles — a person's level</div><div style="font-size:11px;color:var(--gray-500);margin-top:2px">The title is what grants access. Add any level your industry uses (Associate, Director, Partner...).</div></div>
+              <button class="topbar-btn primary" onclick="openAddTitle()">＋ New title</button>
+            </div>
+            <div style="overflow-x:auto"><table class="admin-table">
+              <thead><tr><th>Title</th><th>Grants access</th><th>Description</th><th>Users</th><th>Actions</th></tr></thead>
+              <tbody id="titles-tbody"></tbody>
             </table></div>
           </div>
           <div class="card" style="background:#F0FDF9;border-color:#A7F3D0;margin-top:0">
@@ -1429,6 +1440,21 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         </div>
       </div>
 
+      <div id="view-consultants" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div>
+              <div class="card-title" style="margin-bottom:2px">🤝 Consultants</div>
+              <div style="font-size:12px;color:var(--gray-600);line-height:1.6">External consultants you bring into your department. They only see their own work; you see their tasks, reports and on-time record this month alongside the rest of your team.</div>
+            </div>
+            <button class="topbar-btn primary" onclick="openAddConsultant()">＋ Add consultant</button>
+          </div>
+        </div>
+        <div class="card"><div style="overflow-x:auto"><table class="admin-table">
+          <thead><tr><th>Consultant</th><th>Firm</th><th>Department</th><th>Contract ends</th><th>Tasks on time</th><th>Reports on time</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="consultants-tbody"><tr><td colspan="8" style="color:var(--gray-400)">Loading…</td></tr></tbody>
+        </table></div></div>
+      </div>
       <div id="view-efficiency" style="display:none">
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -1640,7 +1666,8 @@ const PAGE_META={dashboard:{title:'Home',sub:'Company-wide performance overview'
     access:{title:'Access Requests',sub:'Request or approve temporary cross-department access'},
     deletions:{title:'Deletion Requests',sub:'Approve or track deletions that need manager sign-off'},
     profile:{title:'My Profile',sub:'Your account details, exactly as the system sees them'},
-    efficiency:{title:'Team Efficiency',sub:'On-time delivery of tasks and reports across your team'}};
+    efficiency:{title:'Team Efficiency',sub:'On-time delivery of tasks and reports across your team'},
+    consultants:{title:'Consultants',sub:'Add and track the consultants working in your department'}};
 
 // ── API helper ────────────────────────────────────────────────────────────────
 async function api(endpoint, method='GET', body=null) {
@@ -1947,6 +1974,8 @@ async function showApp(){
   window._canSeeManagerFeatures = canSeeManagerFeatures;
   const kpisNav = document.getElementById('nav-kpis');
   if (kpisNav) kpisNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
+  const consNav = document.getElementById('nav-consultants');
+  if (consNav) consNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
   const effNav = document.getElementById('nav-efficiency');
   if (effNav) effNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
   window._canSeeKpis = canSeeManagerFeatures;
@@ -2010,7 +2039,7 @@ function gotoView(v, fromBack){
   currentViewName = v;
   updateBackButtonState();
   ensureNavSectionOpen(v);
-  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','profile','workflows','kpis','mykpis','tasks','access','deletions','efficiency'];
+  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','profile','workflows','kpis','mykpis','tasks','access','deletions','efficiency','consultants'];
   ALL_VIEWS.forEach(id=>{
     const el=document.getElementById('view-'+id);
     if(el) el.style.display=(id===v?'block':'none');
@@ -2018,7 +2047,7 @@ function gotoView(v, fromBack){
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(el=>{
     const t=el.textContent.toLowerCase();
-    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'))||(v==='profile'&&t.includes('my profile'))||(v==='efficiency'&&t.includes('team efficiency'));
+    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'))||(v==='profile'&&t.includes('my profile'))||(v==='consultants'&&t.includes('consultants'))||(v==='efficiency'&&t.includes('team efficiency'));
     if(matches) el.classList.add('active');
   });
   const m=PAGE_META[v]||{title:v,sub:''};
@@ -2042,6 +2071,7 @@ function gotoView(v, fromBack){
   if(v==='deletions')loadDeletionsView();
   if(v==='profile')loadProfile();
   if(v==='efficiency')loadEfficiencyView();
+  if(v==='consultants')loadConsultants();
 }
 
 // Pops the last view off the history stack and returns to it. Hidden/no-op
@@ -2938,12 +2968,13 @@ async function loadUsers(){
         <td><strong>${u.name}</strong></td>
         <td style="color:var(--gray-600);font-size:12px">${u.email}</td>
         <td><span class="role-pill rp-${(u.role||'').toLowerCase().replace(/\s+/g,'-')}">${u.role||'—'}</span></td>
+        <td>${u.title ? `<strong style="font-size:12px;color:var(--navy)">${u.title}</strong>` : '<span style="font-size:11px;font-weight:700;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:2px 8px">⚠ Set title</span>'}</td>
         <td><span style="font-size:12px;font-weight:600;color:var(--navy)">${u.department||'—'}</span></td>
         <td><span class="access-level-pill ${alClass[u.accessLevel]||'al-analyst'}">${u.accessLevel||'analyst'}</span></td>
         <td><span class="${u.active?'status-active':'status-inactive'}">${u.active?'● Active':'● Disabled'}</span>${u.onLeave?'<br><span style="font-size:10px;font-weight:700;color:#D97706">🌴 On leave</span>':''}</td>
         <td style="color:var(--gray-400);font-size:11px">${u.lastLogin?new Date(u.lastLogin).toLocaleDateString():'Never'}</td>
         <td>
-          <button class="tbl-btn" onclick="openEditUser('${u._id||u.id}','${u.name}','${u.email}','${u.role||''}','${u.department||''}','${u.accessLevel||'analyst'}','${u.org||''}',${u.active},${!!u.onLeave})">Edit</button>
+          <button class="tbl-btn" onclick="openEditUser('${u._id||u.id}','${u.name}','${u.email}','${u.role||''}','${u.department||''}','${u.accessLevel||'analyst'}','${u.org||''}',${u.active},${!!u.onLeave},'${u.title||''}')">Edit</button>
           <button class="tbl-btn red" onclick="toggleUser('${u._id||u.id}',${u.active},'${u.name}')">${u.active?'Disable':'Enable'}</button>
           <button class="tbl-btn red" onclick="deleteUser('${u._id||u.id}','${u.name}')">Delete</button>
         </td>
@@ -2953,7 +2984,7 @@ async function loadUsers(){
 }
 
 async function openAddUser(){
-  const [depts,roles]=await Promise.all([api('/api/departments'),api('/api/roles')]);
+  const [depts,roles,titles]=await Promise.all([api('/api/departments'),api('/api/roles'),api('/api/titles')]);
   document.getElementById('modal-title').textContent='Add new user';
   document.getElementById('modal-sub').textContent='User will be assigned to a department and role.';
   document.getElementById('modal-error').style.display='none';
@@ -2964,11 +2995,14 @@ async function openAddUser(){
     <div class="form-group"><label class="form-label">Department</label>
       <select class="form-select" id="m-dept" onchange="syncAccessLevel()">${depts.map(d=>`<option value="${d.name}">${d.name}</option>`).join('')}</select>
     </div>
-    <div class="form-group"><label class="form-label">Role</label>
-      <select class="form-select" id="m-role" onchange="syncAccessLevel()">${roles.map(r=>`<option value="${r.name}" data-level="${r.accessLevel}" data-allsee="${r.canSeeAllDepts}">${r.name}</option>`).join('')}</select>
+    <div class="form-group"><label class="form-label">Title — their level (this is what grants access)</label>
+      <select class="form-select" id="m-title" onchange="syncAccessLevel()">${titles.map(t=>`<option value="${t.name}" data-level="${t.accessLevel}">${t.name}</option>`).join('')}</select>
     </div>
-    <div class="form-group"><label class="form-label">Access level (auto-set by role)</label>
-      <select class="form-select" id="m-level">
+    <div class="form-group"><label class="form-label">Role — what they do</label>
+      <select class="form-select" id="m-role">${roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}</select>
+    </div>
+    <div class="form-group"><label class="form-label">Access granted by the title</label>
+      <select class="form-select" id="m-level" disabled>
         <option value="executive">Executive — all departments</option>
         <option value="senior">Senior — own department full</option>
         <option value="manager">Manager — own department summary</option>
@@ -2982,9 +3016,9 @@ async function openAddUser(){
 }
 
 function syncAccessLevel(){
-  const roleSelect=document.getElementById('m-role');
-  if(!roleSelect)return;
-  const opt=roleSelect.options[roleSelect.selectedIndex];
+  const sel=document.getElementById('m-title');
+  if(!sel)return;
+  const opt=sel.options[sel.selectedIndex];
   if(opt&&opt.dataset.level){
     const lv=document.getElementById('m-level');
     if(lv)lv.value=opt.dataset.level;
@@ -3000,6 +3034,7 @@ async function submitAddUser(){
       email:document.getElementById('m-email').value.trim(),
       password:document.getElementById('m-pass').value,
       role:document.getElementById('m-role').value,
+      title:document.getElementById('m-title').value,
       department:document.getElementById('m-dept').value,
       accessLevel:document.getElementById('m-level').value,
       org:'SARE Analytics'
@@ -3008,8 +3043,8 @@ async function submitAddUser(){
   }catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
 
-async function openEditUser(id,name,email,role,dept,level,org,active,onLeave){
-  const [depts,roles]=await Promise.all([api('/api/departments'),api('/api/roles')]);
+async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,title){
+  const [depts,roles,titles]=await Promise.all([api('/api/departments'),api('/api/roles'),api('/api/titles')]);
   document.getElementById('modal-title').textContent='Edit user';
   document.getElementById('modal-sub').textContent='Update details, department, or role.';
   document.getElementById('modal-error').style.display='none';
@@ -3019,11 +3054,15 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave){
     <div class="form-group"><label class="form-label">Department</label>
       <select class="form-select" id="m-dept">${depts.map(d=>`<option value="${d.name}" ${d.name===dept?'selected':''}>${d.name}</option>`).join('')}</select>
     </div>
-    <div class="form-group"><label class="form-label">Role</label>
-      <select class="form-select" id="m-role" onchange="syncAccessLevel()">${roles.map(r=>`<option value="${r.name}" data-level="${r.accessLevel}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}</select>
+    <div class="form-group"><label class="form-label">Title — their level (this is what grants access)</label>
+      <select class="form-select" id="m-title" onchange="syncAccessLevel()">${title?'':'<option value="" data-level="'+level+'" selected>— Choose a title —</option>'}${titles.map(t=>`<option value="${t.name}" data-level="${t.accessLevel}" ${t.name.toLowerCase()===String(title||'').toLowerCase()?'selected':''}>${t.name}</option>`).join('')}</select>
+      ${title?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No title set yet — access stays as it is until you choose one.</div>'}
     </div>
-    <div class="form-group"><label class="form-label">Access level</label>
-      <select class="form-select" id="m-level">
+    <div class="form-group"><label class="form-label">Role — what they do</label>
+      <select class="form-select" id="m-role">${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}</select>
+    </div>
+    <div class="form-group"><label class="form-label">Access granted by the title</label>
+      <select class="form-select" id="m-level" disabled>
         <option value="executive" ${level==='executive'?'selected':''}>Executive — all departments</option>
         <option value="senior" ${level==='senior'?'selected':''}>Senior — own department full</option>
         <option value="manager" ${level==='manager'?'selected':''}>Manager — own department summary</option>
@@ -3080,7 +3119,7 @@ async function resetAndSendPassword(id, email){
 
 async function submitEditUser(id,active){
   document.getElementById('modal-error').style.display='none';
-  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:document.getElementById('m-role').value,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked};
+  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:document.getElementById('m-role').value,title:document.getElementById('m-title').value||undefined,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked};
   try{await api('/api/admin/users/'+id,'PUT',body);closeModal();loadUsers();toast('✅ User updated');}
   catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
@@ -3178,6 +3217,62 @@ async function deleteDept(id,name){
 }
 
 // ── ROLES ─────────────────────────────────────────────────────────────────────
+const TITLE_ACCESS_LABELS={executive:'Executive — all departments',senior:'Senior — own department, full detail',manager:'Manager — own department, summary',analyst:'Analyst — own department, reports only'};
+async function loadTitles(){
+  try{
+    const [titles,users]=await Promise.all([api('/api/titles'),api('/api/admin/users')]);
+    const count={};users.forEach(u=>{if(u.title)count[u.title]=(count[u.title]||0)+1;});
+    const unset=users.filter(u=>!u.title).length;
+    const alClass={executive:'al-executive',senior:'al-senior',manager:'al-manager',analyst:'al-analyst'};
+    document.getElementById('titles-tbody').innerHTML=titles.map(t=>`
+      <tr>
+        <td><strong>${t.name}</strong></td>
+        <td><span class="access-level-pill ${alClass[t.accessLevel]||'al-analyst'}">${t.accessLevel}</span></td>
+        <td style="font-size:12px;color:var(--gray-600)">${t.description||'—'}</td>
+        <td style="font-size:12px;font-weight:600;color:var(--navy)">${count[t.name]||0}</td>
+        <td>
+          <button class="tbl-btn" onclick="openEditTitle('${t._id}','${t.name.replace(/'/g,'')}','${t.accessLevel}','${(t.description||'').replace(/'/g,'')}')">Edit</button>
+          <button class="tbl-btn red" onclick="deleteTitle('${t._id}','${t.name.replace(/'/g,'')}')">Delete</button>
+        </td>
+      </tr>`).join('')+(unset?`<tr><td colspan="5" style="font-size:12px;color:#B45309;background:#FFFBEB">⚠ ${unset} user${unset!==1?'s have':' has'} no title yet — set one in the Users tab. Their access stays as it is until you do.</td></tr>`:'');
+  }catch(e){toast('Failed to load titles: '+e.message);}
+}
+function titleForm(name,level,desc){
+  return `
+    <div class="form-group"><label class="form-label">Title</label><input class="form-input" id="m-tname" type="text" placeholder="e.g. Associate, Director" value="${name||''}"></div>
+    <div class="form-group"><label class="form-label">Access this title grants</label>
+      <select class="form-select" id="m-tlevel">${Object.entries(TITLE_ACCESS_LABELS).map(([k,v])=>`<option value="${k}" ${k===(level||'analyst')?'selected':''}>${v}</option>`).join('')}</select>
+    </div>
+    <div class="form-group"><label class="form-label">Description</label><input class="form-input" id="m-tdesc" type="text" placeholder="What this level means" value="${desc||''}"></div>`;
+}
+function openAddTitle(){
+  document.getElementById('modal-title').textContent='New title';
+  document.getElementById('modal-sub').textContent='A title is a level — it decides what the person can see and do.';
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=titleForm('', 'analyst', '');
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitTitle()">Create title</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+function openEditTitle(id,name,level,desc){
+  document.getElementById('modal-title').textContent='Edit title';
+  document.getElementById('modal-sub').textContent='Changing the access applies to everyone who holds this title straight away.';
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=titleForm(name,level,desc);
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitTitle('${id}')">Save changes</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function submitTitle(id){
+  document.getElementById('modal-error').style.display='none';
+  const body={name:document.getElementById('m-tname').value.trim(),accessLevel:document.getElementById('m-tlevel').value,description:document.getElementById('m-tdesc').value.trim()};
+  try{await api(id?'/api/titles/'+id:'/api/titles',id?'PUT':'POST',body);closeModal();loadTitles();toast(id?'✅ Title updated':'✅ Title created');}
+  catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
+}
+async function deleteTitle(id,name){
+  if(!confirm(`Delete the title "${name}"?`))return;
+  try{await api('/api/titles/'+id,'DELETE');loadTitles();toast('Title deleted');}
+  catch(e){toast('⚠ '+e.message);}
+}
+
 async function loadRoles(){
   try{
     const [roles,users]=await Promise.all([api('/api/roles'),api('/api/admin/users')]);
@@ -3187,7 +3282,6 @@ async function loadRoles(){
     document.getElementById('roles-tbody').innerHTML=roles.map(r=>`
       <tr>
         <td><strong>${r.name}</strong></td>
-        <td><span class="access-level-pill ${alClass[r.accessLevel]||'al-analyst'}">${r.accessLevel}</span></td>
         <td><span class="${r.canSeeAllDepts?'eye-yes':'eye-no'}">${r.canSeeAllDepts?'✓ Yes':'— No'}</span></td>
         <td style="font-size:12px;color:var(--gray-600)">${r.description||'—'}</td>
         <td style="font-size:12px;font-weight:600;color:var(--navy)">${countMap[r.name]||0}</td>
@@ -3197,6 +3291,7 @@ async function loadRoles(){
         </td>
       </tr>`).join('');
   }catch(e){toast('Failed to load roles: '+e.message);}
+  loadTitles();
 }
 
 function openAddRole(){
@@ -3206,7 +3301,7 @@ function openAddRole(){
   document.getElementById('modal-body').innerHTML=`
     <div class="form-group"><label class="form-label">Role name</label><input class="form-input" id="m-rname" type="text" placeholder="e.g. Finance Manager"></div>
     <div class="form-group"><label class="form-label">Description</label><input class="form-input" id="m-rdesc" type="text" placeholder="What this role can do"></div>
-    <div class="form-group"><label class="form-label">Access level</label>
+    <div class="form-group" style="display:none"><label class="form-label">Access level</label>
       <select class="form-select" id="m-rlevel">
         <option value="executive">Executive — sees ALL departments</option>
         <option value="senior">Senior — own department, full detail</option>
@@ -3237,7 +3332,7 @@ function openEditRole(id,name,level,allsee,desc){
   document.getElementById('modal-body').innerHTML=`
     <div class="form-group"><label class="form-label">Role name</label><input class="form-input" id="m-rname" type="text" value="${name}"></div>
     <div class="form-group"><label class="form-label">Description</label><input class="form-input" id="m-rdesc" type="text" value="${desc}"></div>
-    <div class="form-group"><label class="form-label">Access level</label>
+    <div class="form-group" style="display:none"><label class="form-label">Access level</label>
       <select class="form-select" id="m-rlevel">
         <option value="executive" ${level==='executive'?'selected':''}>Executive — sees ALL departments</option>
         <option value="senior" ${level==='senior'?'selected':''}>Senior — own department, full detail</option>
@@ -4810,6 +4905,76 @@ function syncEfficiencyControls() {
     if (!f.value && !t.value) { const { first, last } = monthRangeForOffset(0); f.value = toDateInputValue(first); t.value = toDateInputValue(last); }
   }
 }
+
+async function loadConsultants(){
+  const tb=document.getElementById('consultants-tbody'); if(!tb)return;
+  try{
+    const now=new Date(), pad=n=>String(n).padStart(2,'0');
+    const from=`${now.getFullYear()}-${pad(now.getMonth()+1)}-01`;
+    const nx=new Date(now.getFullYear(),now.getMonth()+1,1);
+    const to=`${nx.getFullYear()}-${pad(nx.getMonth()+1)}-01`;
+    const [list,eff]=await Promise.all([api('/api/team/consultants'),api(`/api/efficiency/team?from=${from}&to=${to}`).catch(()=>({members:[]}))]);
+    const byId={}; (eff.members||[]).forEach(m=>byId[m.userId]=m);
+    if(!list.length){tb.innerHTML='<tr><td colspan="8" style="color:var(--gray-500);padding:18px">No consultants yet. Use “Add consultant” to bring one into your department.</td></tr>';return;}
+    const rate=(r,n)=> n? `<span style="font-weight:700;color:${effColor(r)}">${effPct(r)}</span>` : '<span style="color:var(--gray-400)">—</span>';
+    tb.innerHTML=list.map(c=>{
+      const m=byId[c.id]||{};
+      const ended=c.contractEnd && String(c.contractEnd).slice(0,10) < new Date().toISOString().slice(0,10);
+      const tn=(m.taskOnTime||0)+(m.taskDelayed||0), rn=(m.reportOnTime||0)+(m.reportLate||0);
+      return `<tr>
+        <td><strong>${escapeHtml(c.name)}</strong><div style="font-size:11px;color:var(--gray-500)">${escapeHtml(c.email)}</div></td>
+        <td>${escapeHtml(c.firm||'—')}</td>
+        <td>${escapeHtml(c.department||'—')}</td>
+        <td>${c.contractEnd?String(c.contractEnd).slice(0,10)+(ended?' <span style="color:var(--red);font-size:11px;font-weight:700">ended</span>':''):'Open-ended'}</td>
+        <td>${rate(m.taskRate,tn)}</td><td>${rate(m.reportRate,rn)}</td>
+        <td><span class="${c.active&&!ended?'status-active':'status-inactive'}">${c.active&&!ended?'● Active':'● Inactive'}</span></td>
+        <td>
+          <button class="tbl-btn" onclick="gotoView('tasks');setTimeout(()=>{try{setTaskViewUser('${c.id}')}catch(e){}},600)">Tasks</button>
+          <button class="tbl-btn" onclick='openEditConsultant(${JSON.stringify(c).replace(/'/g,"&#39;")})'>Edit</button>
+          <button class="tbl-btn red" onclick="toggleConsultant('${c.id}',${c.active})">${c.active?'Disable':'Enable'}</button>
+        </td></tr>`;}).join('');
+  }catch(e){tb.innerHTML=`<tr><td colspan="8" style="color:var(--red)">${escapeHtml(e.message)}</td></tr>`;}
+}
+function consultantForm(c){
+  c=c||{};
+  return `
+    <div class="form-group"><label class="form-label">Full name</label><input class="form-input" id="m-cname" type="text" value="${escapeHtml(c.name||'')}"></div>
+    ${c.id?'':`<div class="form-group"><label class="form-label">Email address</label><input class="form-input" id="m-cemail" type="email"></div>
+    <div class="form-group"><label class="form-label">Temporary password (min 8 characters)</label><input class="form-input" id="m-cpass" type="text" value="Welcome@2026"></div>`}
+    <div class="form-group"><label class="form-label">Consultancy / firm</label><input class="form-input" id="m-cfirm" type="text" placeholder="e.g. Deloitte, independent" value="${escapeHtml(c.firm||'')}"></div>
+    <div class="form-group"><label class="form-label">Contract end date (optional)</label><input class="form-input" id="m-cend" type="date" value="${c.contractEnd?String(c.contractEnd).slice(0,10):''}">
+      <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Access stops automatically after this date.</div></div>
+    <div style="font-size:12px;color:var(--gray-600)">They join <strong>your department</strong> as a Consultant (own work only).</div>`;
+}
+function openAddConsultant(){
+  document.getElementById('modal-title').textContent='Add consultant';
+  document.getElementById('modal-sub').textContent='They get a login and are tracked in your department.';
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=consultantForm();
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitConsultant()">Add consultant</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+function openEditConsultant(c){
+  document.getElementById('modal-title').textContent='Edit consultant';
+  document.getElementById('modal-sub').textContent=c.email;
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=consultantForm(c);
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitConsultant('${c.id}')">Save changes</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function submitConsultant(id){
+  const err=document.getElementById('modal-error'); err.style.display='none';
+  const v=i=>document.getElementById(i)?.value.trim();
+  const body={name:v('m-cname'),firm:v('m-cfirm'),contractEnd:v('m-cend')||null};
+  if(!id){body.email=v('m-cemail');body.password=document.getElementById('m-cpass').value;}
+  try{await api(id?'/api/team/consultants/'+id:'/api/team/consultants',id?'PUT':'POST',body);closeModal();loadConsultants();toast(id?'✅ Consultant updated':'✅ Consultant added');}
+  catch(e){err.textContent=e.message;err.style.display='block';}
+}
+async function toggleConsultant(id,active){
+  if(!confirm(active?'Disable this consultant? They will no longer be able to sign in.':'Re-enable this consultant?'))return;
+  try{await api('/api/team/consultants/'+id,'PUT',{active:!active});loadConsultants();}catch(e){toast('⚠ '+e.message);}
+}
+
 function loadEfficiencyView() { syncEfficiencyControls(); loadEfficiency(); }
 
 function effColor(r) { return r === null || r === undefined ? 'var(--gray-400)' : r >= 90 ? 'var(--green)' : r >= 70 ? 'var(--amber)' : 'var(--red)'; }
@@ -4907,9 +5072,12 @@ async function loadProfile() {
         </div>
       </div>
       <div class="card">
+        ${row('Title (level)', escapeHtml(me.title||'Not set yet'))}
         ${row('Role', escapeHtml(me.role||'—'))}
         ${row('Access level', escapeHtml(levelLabel))}
         ${row('Department', escapeHtml(me.department||'—'))}
+        ${row('Can see', me.visibility?.scope==='all' ? '<span style="color:#B45309">All departments</span>' : 'Own department only')}
+        ${me.visibility?.scope==='all' ? `<div style="font-size:11.5px;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px;margin:8px 0">${escapeHtml(me.visibility.reason)}</div>` : ''}
         ${row('Organisation', escapeHtml(me.org||'—'))}
         ${row('Status', me.active ? '<span style="color:var(--green)">● Active</span>' : '<span style="color:var(--red)">● Disabled</span>')}
         ${me.onLeave ? row('Leave status', '<span style="color:#D97706">🌴 On leave</span>') : ''}
