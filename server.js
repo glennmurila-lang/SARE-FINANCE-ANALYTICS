@@ -2605,7 +2605,9 @@ app.get('/api/tasks/team', auth, async (req,res) => {
         completionRate: summary.completionRate, delayed: summary.delayed, pending: summary.pending
       };
     }).sort((a,b) => a.name.localeCompare(b.name));
-    res.json({ weekKey: period ? null : weekKey, from: req.query.from, to: req.query.to, members });
+    const coreTitles = {}; (await coreTasksDb.find({ ownerId: { $in: teamIds } })).forEach(c => { coreTitles[c._id] = c.title; });
+    const tasks = allTasks.filter(t => byUser[t.ownerId]).map(t => ({ id: t._id, ownerId: t.ownerId, ownerName: byUser[t.ownerId].name, title: t.title, status: t.status, priority: t.priority || 'good_to_do', effortHours: t.effortHours || null, plannedDate: t.plannedDate || null, coreTitle: t.coreId ? (coreTitles[t.coreId] || null) : null, assignedByName: t.assignedByName || null }));
+    res.json({ weekKey: period ? null : weekKey, from: req.query.from, to: req.query.to, members, tasks });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
