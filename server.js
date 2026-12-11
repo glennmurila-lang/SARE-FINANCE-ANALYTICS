@@ -2355,7 +2355,6 @@ app.post('/api/tasks', auth, async (req,res) => {
     const { title, description, weekKey, status, plannedDate, ownerId, priority, impact, effortHours, coreId } = req.body || {};
     if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
     if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Choose a priority: Urgent, Important or Good to do' });
-    if (!impact || String(impact).trim().length < 5) return res.status(400).json({ error: 'Fill in the Impact and value — the result this task delivers for the company' });
     const effort = cleanEffort(effortHours);
     if (Number.isNaN(effort)) return res.status(400).json({ error: 'Effort must be a number of hours' });
     const st = TASK_STATUSES.includes(status) ? status : 'todo';
@@ -2414,7 +2413,7 @@ app.post('/api/tasks', auth, async (req,res) => {
       description: description || '',
       coreId: coreDoc ? coreDoc._id : undefined,
       priority,
-      impact: String(impact).trim(),
+      // Impact and value lives on the core task; a sprint task inherits it.
       effortHours: effort,
       plannedDate: plannedDateVal,
       weekKey: derivedWeekKey,
@@ -2450,10 +2449,6 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
     if (priority !== undefined) {
       if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Invalid priority' });
       update.priority = priority;
-    }
-    if (impact !== undefined) {
-      if (String(impact).trim().length < 5) return res.status(400).json({ error: 'Fill in the Impact and value of this task' });
-      update.impact = String(impact).trim();
     }
     if (effortHours !== undefined) {
       const e = cleanEffort(effortHours);
