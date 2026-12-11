@@ -676,6 +676,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           <button class="nav-item" onclick="gotoView('mykpis')"><span class="nav-icon">🏅</span>My Ratings & KPIs</button>
           <button class="nav-item" onclick="gotoView('workflows')"><span class="nav-icon">🔄</span>Submissions <span id="review-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-kpis" onclick="gotoView('kpis')"><span class="nav-icon">📊</span>Assignee KPIs</button>
+          <button class="nav-item" id="nav-efficiency" onclick="gotoView('efficiency')" style="display:none"><span class="nav-icon">⚡</span>Team Efficiency</button>
           <button class="nav-item" onclick="gotoView('tasks')"><span class="nav-icon">🗂️</span>Task Planner</button>
           <button class="nav-item" id="nav-access" onclick="gotoView('access')" style="display:none"><span class="nav-icon">🔑</span>Access Requests <span id="access-badge" class="nav-badge" style="display:none">!</span></button>
           <button class="nav-item" id="nav-deletions" onclick="gotoView('deletions')"><span class="nav-icon">🗑️</span>Deletion Requests <span id="deletion-badge" class="nav-badge" style="display:none">!</span></button>
@@ -1323,11 +1324,28 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               <div class="card-title" style="margin:0">🗂️ Task Planner</div>
               <div id="tasks-tabs" style="display:flex;gap:6px"></div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px">
-              <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(-1)">‹ Prev</button>
-              <div id="tasks-week-label" style="font-size:12px;font-weight:700;color:var(--navy);min-width:150px;text-align:center"></div>
-              <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(1)">Next ›</button>
-              <input type="date" id="tasks-jump-date" class="form-input" style="width:150px;padding:6px 8px;font-size:12px" onchange="jumpToTaskDate()" title="Jump to the week containing this date">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;gap:4px">
+                <button class="btn-secondary" id="tasks-mode-week" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('week')">Week</button>
+                <button class="btn-secondary" id="tasks-mode-month" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('month')">Month</button>
+                <button class="btn-secondary" id="tasks-mode-custom" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('custom')">Custom</button>
+              </div>
+              <div id="tasks-week-controls" style="display:flex;align-items:center;gap:8px">
+                <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(-1)">‹ Prev</button>
+                <div id="tasks-week-label" style="font-size:12px;font-weight:700;color:var(--navy);min-width:150px;text-align:center"></div>
+                <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskWeek(1)">Next ›</button>
+                <input type="date" id="tasks-jump-date" class="form-input" style="width:150px;padding:6px 8px;font-size:12px" onchange="jumpToTaskDate()" title="Jump to the week containing this date">
+              </div>
+              <div id="tasks-month-controls" style="display:none;align-items:center;gap:8px">
+                <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskMonth(-1)">‹ Prev</button>
+                <div id="tasks-month-label" style="font-size:12px;font-weight:700;color:var(--navy);min-width:130px;text-align:center"></div>
+                <button class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px" onclick="shiftTaskMonth(1)">Next ›</button>
+              </div>
+              <div id="tasks-custom-controls" style="display:none;align-items:center;gap:6px">
+                <input type="date" id="tasks-custom-from" class="form-input" style="width:140px;padding:6px 8px;font-size:12px" onchange="refreshTasksView()">
+                <span style="font-size:11px;color:var(--gray-400)">to</span>
+                <input type="date" id="tasks-custom-to" class="form-input" style="width:140px;padding:6px 8px;font-size:12px" onchange="refreshTasksView()">
+              </div>
             </div>
           </div>
         </div>
@@ -1350,7 +1368,13 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
           </div>
-          <div style="margin-bottom:10px"><button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button></div>
+          <div style="margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button>
+            <label id="tasks-view-user-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--gray-600)">Viewing
+              <select id="tasks-view-user" class="form-select" style="width:auto;padding:6px 10px;font-size:12px" onchange="setTaskViewUser(this.value)"></select>
+            </label>
+            <div id="tasks-range-summary" style="font-size:12px;color:var(--gray-600)"></div>
+          </div>
           <div id="tasks-board" style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px"></div>
         </div>
         <div id="tasks-team-panel" style="display:none">
@@ -1402,6 +1426,29 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="access-inbox-list"></div>
           </div>
         </div>
+      </div>
+
+      <div id="view-efficiency" style="display:none">
+        <div class="card" style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div>
+              <div class="card-title" style="margin-bottom:2px">⚡ Team Efficiency</div>
+              <div style="font-size:12px;color:var(--gray-600);line-height:1.6">How reliably your team delivers: tasks finished within their planned week and reports submitted by their due date, pooled into one on-time rate.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button class="btn-secondary" id="eff-mode-week" style="width:auto;padding:5px 11px;font-size:11px" onclick="setEfficiencyMode('week')">This week</button>
+              <button class="btn-secondary" id="eff-mode-month" style="width:auto;padding:5px 11px;font-size:11px" onclick="setEfficiencyMode('month')">This month</button>
+              <button class="btn-secondary" id="eff-mode-lastmonth" style="width:auto;padding:5px 11px;font-size:11px" onclick="setEfficiencyMode('lastmonth')">Last month</button>
+              <button class="btn-secondary" id="eff-mode-custom" style="width:auto;padding:5px 11px;font-size:11px" onclick="setEfficiencyMode('custom')">Custom</button>
+              <span id="eff-custom-controls" style="display:none;align-items:center;gap:6px">
+                <input type="date" id="eff-from" class="form-input" style="width:140px;padding:6px 8px;font-size:12px" onchange="loadEfficiency()">
+                <span style="font-size:11px;color:var(--gray-400)">to</span>
+                <input type="date" id="eff-to" class="form-input" style="width:140px;padding:6px 8px;font-size:12px" onchange="loadEfficiency()">
+              </span>
+            </div>
+          </div>
+        </div>
+        <div id="eff-content"></div>
       </div>
 
       <div id="view-deletions" style="display:none">
@@ -1591,7 +1638,8 @@ const PAGE_META={dashboard:{title:'Home',sub:'Company-wide performance overview'
     tasks:{title:'Task Planner',sub:'Plan your week · To Do · In Progress · Done'},
     access:{title:'Access Requests',sub:'Request or approve temporary cross-department access'},
     deletions:{title:'Deletion Requests',sub:'Approve or track deletions that need manager sign-off'},
-    profile:{title:'My Profile',sub:'Your account details, exactly as the system sees them'}};
+    profile:{title:'My Profile',sub:'Your account details, exactly as the system sees them'},
+    efficiency:{title:'Team Efficiency',sub:'On-time delivery of tasks and reports across your team'}};
 
 // ── API helper ────────────────────────────────────────────────────────────────
 async function api(endpoint, method='GET', body=null) {
@@ -1898,6 +1946,8 @@ async function showApp(){
   window._canSeeManagerFeatures = canSeeManagerFeatures;
   const kpisNav = document.getElementById('nav-kpis');
   if (kpisNav) kpisNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
+  const effNav = document.getElementById('nav-efficiency');
+  if (effNav) effNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
   window._canSeeKpis = canSeeManagerFeatures;
   const accessNav = document.getElementById('nav-access');
   if (accessNav) accessNav.style.display = (USER?.role==='admin' || canSeeManagerFeatures) ? 'flex' : 'none';
@@ -1959,7 +2009,7 @@ function gotoView(v, fromBack){
   currentViewName = v;
   updateBackButtonState();
   ensureNavSectionOpen(v);
-  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','profile','workflows','kpis','mykpis','tasks','access','deletions'];
+  const ALL_VIEWS=['dashboard','upload','swot','insights','trends','admin','history','query','chat','schedules','myreports','myteam','profile','workflows','kpis','mykpis','tasks','access','deletions','efficiency'];
   ALL_VIEWS.forEach(id=>{
     const el=document.getElementById('view-'+id);
     if(el) el.style.display=(id===v?'block':'none');
@@ -1967,7 +2017,7 @@ function gotoView(v, fromBack){
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(el=>{
     const t=el.textContent.toLowerCase();
-    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'))||(v==='profile'&&t.includes('my profile'));
+    const matches = (v==='dashboard'&&t.includes('home'))||(v==='upload'&&t.includes('upload'))||(v==='swot'&&t.includes('swot'))||(v==='insights'&&t.includes('insight'))||(v==='trends'&&t.includes('trend'))||(v==='admin'&&t.includes('administration'))||(v==='history'&&t.includes('history'))||(v==='query'&&t.includes('query'))||(v==='chat'&&t.includes('chat'))||(v==='schedules'&&t.includes('schedule'))||(v==='myreports'&&t.includes('my report'))||(v==='workflows'&&t.includes('submission'))||(v==='kpis'&&t.includes('assignee kpi'))||(v==='mykpis'&&t.includes('my ratings'))||(v==='tasks'&&t.includes('task planner'))||(v==='access'&&t.includes('access request'))||(v==='deletions'&&t.includes('deletion request'))||(v==='profile'&&t.includes('my profile'))||(v==='efficiency'&&t.includes('team efficiency'));
     if(matches) el.classList.add('active');
   });
   const m=PAGE_META[v]||{title:v,sub:''};
@@ -1990,6 +2040,7 @@ function gotoView(v, fromBack){
   if(v==='access')loadAccessView();
   if(v==='deletions')loadDeletionsView();
   if(v==='profile')loadProfile();
+  if(v==='efficiency')loadEfficiencyView();
 }
 
 // Pops the last view off the history stack and returns to it. Hidden/no-op
@@ -3472,11 +3523,12 @@ function taskWeekIsLocked(offset) {
 function updateAddTaskButtonState() {
   const btn = document.getElementById('add-task-btn');
   if (!btn) return;
-  const locked = taskWeekIsLocked(taskWeekOffset);
+  const viewingOther = !!taskViewUserId;
+  const locked = viewingOther || (taskPeriod.mode === 'week' && taskWeekIsLocked(taskWeekOffset));
   btn.disabled = locked;
   btn.style.opacity = locked ? '0.5' : '1';
   btn.style.cursor = locked ? 'not-allowed' : 'pointer';
-  btn.title = locked ? "This week is already over — switch to the current week or a later one to plan a task." : '';
+  btn.title = viewingOther ? "You're viewing someone else's tasks — switch back to Myself to plan a task." : (locked ? "This week is already over — switch to the current week or a later one to plan a task." : '');
 }
 
 // ── Task Planner trend chart (mine + team) ─────────────────────────────────────
@@ -3581,6 +3633,8 @@ function loadTasksView() {
     <button class="btn-secondary" id="tasks-tab-team" style="width:auto;padding:5px 12px;font-size:11px" onclick="switchTasksTab('team')">Team Tasks</button>` : '';
   setTaskTrendPeriod('mine', taskTrendPeriod.mine || 'week');
   if (canSeeTeam) setTaskTrendPeriod('team', taskTrendPeriod.team || 'week');
+  syncTaskPeriodControls();
+  loadTaskViewUserOptions();
   switchTasksTab(tasksActiveTab);
 }
 
@@ -3609,12 +3663,110 @@ function shiftTaskWeek(delta) {
 
 const TASK_COLUMNS = [ ['todo','To Do','#6B7280'], ['in_progress','In Progress','#D97706'], ['done','Done','#16A34A'] ];
 
+// ── Task list period filter (Week / Month / Custom) ────────────────────────────
+// Everyone can slice their own task list by week, month or any custom window;
+// managers can additionally switch the board to an individual team member
+// (read-only) and the Team tab honours the same period.
+let taskPeriod = { mode: 'week', monthOffset: 0 };
+let taskViewUserId = null;
+
+function monthRangeForOffset(off) {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() + off, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+  return { first, last };
+}
+// Inclusive {from,to} (YYYY-MM-DD) for whatever period is selected, or null if
+// a custom range is incomplete.
+function currentTaskRange() {
+  if (taskPeriod.mode === 'week') {
+    const monday = mondayOfWeek(dateForWeekOffset(taskWeekOffset));
+    const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
+    return { from: toDateInputValue(monday), to: toDateInputValue(sunday) };
+  }
+  if (taskPeriod.mode === 'month') {
+    const { first, last } = monthRangeForOffset(taskPeriod.monthOffset);
+    return { from: toDateInputValue(first), to: toDateInputValue(last) };
+  }
+  const from = document.getElementById('tasks-custom-from')?.value;
+  const to = document.getElementById('tasks-custom-to')?.value;
+  if (!from || !to || to < from) return null;
+  return { from, to };
+}
+// Query string for /api/tasks/team: the plain week key in week mode (unchanged),
+// from/to otherwise.
+function taskPeriodQuery() {
+  if (taskPeriod.mode === 'week') return 'week=' + encodeURIComponent(weekKeyForOffset(taskWeekOffset));
+  const r = currentTaskRange();
+  return r ? `from=${r.from}&to=${r.to}` : 'week=' + encodeURIComponent(weekKeyForOffset(taskWeekOffset));
+}
+function syncTaskPeriodControls() {
+  ['week','month','custom'].forEach(m => document.getElementById('tasks-mode-'+m)?.classList.toggle('btn-primary', taskPeriod.mode === m));
+  document.getElementById('tasks-week-controls').style.display = taskPeriod.mode === 'week' ? 'flex' : 'none';
+  document.getElementById('tasks-month-controls').style.display = taskPeriod.mode === 'month' ? 'flex' : 'none';
+  document.getElementById('tasks-custom-controls').style.display = taskPeriod.mode === 'custom' ? 'flex' : 'none';
+  if (taskPeriod.mode === 'month') {
+    document.getElementById('tasks-month-label').textContent = monthRangeForOffset(taskPeriod.monthOffset).first.toLocaleDateString('en-GB', { month:'long', year:'numeric' });
+  }
+  if (taskPeriod.mode === 'custom') {
+    const f = document.getElementById('tasks-custom-from'), t = document.getElementById('tasks-custom-to');
+    if (!f.value && !t.value) {
+      const { first, last } = monthRangeForOffset(0);
+      f.value = toDateInputValue(first); t.value = toDateInputValue(last);
+    }
+  }
+  updateAddTaskButtonState();
+}
+function setTaskMode(mode) {
+  taskPeriod.mode = mode;
+  syncTaskPeriodControls();
+  refreshTasksView();
+}
+function shiftTaskMonth(delta) {
+  taskPeriod.monthOffset += delta;
+  syncTaskPeriodControls();
+  refreshTasksView();
+}
+function refreshTasksView() {
+  tasksTeamDrillUserId = null;
+  if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
+}
+function setTaskViewUser(id) {
+  taskViewUserId = (id && id !== USER?.id) ? id : null;
+  updateAddTaskButtonState();
+  loadMyTasksBoard();
+}
+async function loadTaskViewUserOptions() {
+  const wrap = document.getElementById('tasks-view-user-wrap');
+  if (!window._canSeeManagerFeatures) { wrap.style.display = 'none'; return; }
+  try {
+    const data = await api('/api/tasks/team?week=' + encodeURIComponent(weekKeyForOffset(0)));
+    const sel = document.getElementById('tasks-view-user');
+    sel.innerHTML = `<option value="">Myself</option>` + (data.members || []).filter(m => m.userId !== USER?.id)
+      .map(m => `<option value="${m.userId}">${escapeHtml(m.name)}</option>`).join('');
+    sel.value = taskViewUserId || '';
+    wrap.style.display = 'flex';
+  } catch { wrap.style.display = 'none'; }
+}
+
 async function loadMyTasksBoard() {
   const board = document.getElementById('tasks-board');
   board.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  const summaryEl = document.getElementById('tasks-range-summary');
   try {
-    const weekKey = weekKeyForOffset(taskWeekOffset);
-    const tasks = await api('/api/tasks/mine?week='+encodeURIComponent(weekKey));
+    const viewingOther = !!taskViewUserId;
+    let tasks, summary = null;
+    if (taskPeriod.mode === 'week' && !viewingOther) {
+      tasks = await api('/api/tasks/mine?week=' + encodeURIComponent(weekKeyForOffset(taskWeekOffset)));
+    } else {
+      const r = currentTaskRange();
+      if (!r) { summaryEl.textContent = ''; board.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Pick a start and end date.</div>'; return; }
+      const data = await api(`/api/tasks/range?from=${r.from}&to=${r.to}` + (viewingOther ? '&userId=' + encodeURIComponent(taskViewUserId) : ''));
+      tasks = data.tasks; summary = data.summary;
+    }
+    summaryEl.innerHTML = summary
+      ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
+      : '';
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
       const items = tasks.filter(t => t.status === status);
       return `
@@ -3625,7 +3777,7 @@ async function loadMyTasksBoard() {
             <div style="font-size:11px;color:var(--gray-400)">${items.length}</div>
           </div>
           <div style="display:flex;flex-direction:column;gap:8px">
-            ${items.length ? items.map(t => taskCardHtml(t, status)).join('') : '<div style="font-size:11px;color:var(--gray-400);padding:10px 0;text-align:center">Nothing here</div>'}
+            ${items.length ? items.map(t => taskCardHtml(t, status, viewingOther)).join('') : '<div style="font-size:11px;color:var(--gray-400);padding:10px 0;text-align:center">Nothing here</div>'}
           </div>
         </div>`;
     }).join('');
@@ -3640,7 +3792,7 @@ function taskDayLabel(t) {
   return d.toLocaleDateString('en-GB', { weekday:'short', day:'2-digit', month:'short' });
 }
 
-function taskCardHtml(t, status) {
+function taskCardHtml(t, status, readOnly) {
   const others = TASK_COLUMNS.map(c=>c[0]).filter(s => s !== status);
   const dayLabel = taskDayLabel(t);
   return `
@@ -3651,12 +3803,12 @@ function taskCardHtml(t, status) {
       </div>
       ${t.description ? `<div style="font-size:11.5px;color:var(--gray-600);margin-top:3px;word-break:break-word">${escapeHtml(t.description)}</div>` : ''}
       ${t.assignedByName ? `<div style="font-size:10px;color:#D97706;margin-top:4px">📌 Assigned by ${escapeHtml(t.assignedByName)}</div>` : ''}
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+      ${readOnly ? `<div style="font-size:10px;color:var(--gray-400);margin-top:6px">${t.completedAt ? 'Done ' + new Date(t.completedAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short'}) : ''}</div>` : `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
         <div style="display:flex;gap:4px">
           ${others.map(s => `<button class="btn-secondary" style="width:auto;padding:3px 7px;font-size:10px" onclick="moveTask('${t.id}','${s}')" title="Move to ${TASK_COLUMNS.find(c=>c[0]===s)[1]}">${s==='todo'?'↺':s==='in_progress'?'▶':'✓'}</button>`).join('')}
         </div>
         <button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button>
-      </div>
+      </div>`}
     </div>`;
 }
 
@@ -3747,7 +3899,7 @@ async function loadTeamTasksSummary() {
   el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
   try {
     const weekKey = weekKeyForOffset(taskWeekOffset);
-    const data = await api('/api/tasks/team?week='+encodeURIComponent(weekKey));
+    const data = await api('/api/tasks/team?'+taskPeriodQuery());
     if (!data.members || data.members.length === 0) {
       el.innerHTML = '<div class="empty-state"><span class="empty-icon">🗂️</span><div class="empty-title">No team members yet</div></div>';
       return;
@@ -3793,7 +3945,7 @@ async function drillTeamTasks(userId, name) {
   detail.innerHTML = '<div style="text-align:center;padding:20px;color:var(--gray-400);font-size:13px">Loading…</div>';
   try {
     const weekKey = weekKeyForOffset(taskWeekOffset);
-    const data = await api(`/api/tasks/team?week=${encodeURIComponent(weekKey)}&userId=${encodeURIComponent(userId)}`);
+    const data = await api(`/api/tasks/team?${taskPeriodQuery()}&userId=${encodeURIComponent(userId)}`);
     const tasks = data.tasks || [];
     const s = data.summary || {};
     detail.innerHTML = `
@@ -4629,6 +4781,102 @@ async function loadMyTeam() {
   }
 }
 
+// ── Team Efficiency ────────────────────────────────────────────────────────────
+let efficiencyMode = 'month';
+function efficiencyRange() {
+  const now = new Date();
+  if (efficiencyMode === 'week') {
+    const mon = mondayOfWeek(now); const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+    return { from: toDateInputValue(mon), to: toDateInputValue(sun) };
+  }
+  if (efficiencyMode === 'month' || efficiencyMode === 'lastmonth') {
+    const { first, last } = monthRangeForOffset(efficiencyMode === 'month' ? 0 : -1);
+    return { from: toDateInputValue(first), to: toDateInputValue(last) };
+  }
+  const from = document.getElementById('eff-from')?.value, to = document.getElementById('eff-to')?.value;
+  return (from && to && to >= from) ? { from, to } : null;
+}
+function setEfficiencyMode(mode) {
+  efficiencyMode = mode;
+  syncEfficiencyControls();
+  loadEfficiency();
+}
+function syncEfficiencyControls() {
+  ['week','month','lastmonth','custom'].forEach(m => document.getElementById('eff-mode-'+m)?.classList.toggle('btn-primary', efficiencyMode === m));
+  document.getElementById('eff-custom-controls').style.display = efficiencyMode === 'custom' ? 'inline-flex' : 'none';
+  if (efficiencyMode === 'custom') {
+    const f = document.getElementById('eff-from'), t = document.getElementById('eff-to');
+    if (!f.value && !t.value) { const { first, last } = monthRangeForOffset(0); f.value = toDateInputValue(first); t.value = toDateInputValue(last); }
+  }
+}
+function loadEfficiencyView() { syncEfficiencyControls(); loadEfficiency(); }
+
+function effColor(r) { return r === null || r === undefined ? 'var(--gray-400)' : r >= 90 ? 'var(--green)' : r >= 70 ? 'var(--amber)' : 'var(--red)'; }
+function effPct(r) { return r === null || r === undefined ? '—' : r + '%'; }
+
+async function loadEfficiency() {
+  const el = document.getElementById('eff-content');
+  const r = efficiencyRange();
+  if (!r) { el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Pick a start and end date.</div>'; return; }
+  el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
+  try {
+    const d = await api(`/api/efficiency/team?from=${r.from}&to=${r.to}`);
+    const t = d.team;
+    const tile = (label, value, sub, color) => `
+      <div class="card" style="flex:1;min-width:180px;text-align:center">
+        <div style="font-size:11px;font-weight:700;color:var(--gray-500);text-transform:uppercase;letter-spacing:.03em">${label}</div>
+        <div style="font-size:30px;font-weight:800;color:${color};margin:6px 0 2px">${value}</div>
+        <div style="font-size:11px;color:var(--gray-500)">${sub}</div>
+      </div>`;
+    const bar = v => `<div style="display:flex;align-items:center;gap:8px;justify-content:center"><div style="width:70px;height:6px;background:var(--gray-100);border-radius:4px;overflow:hidden"><div style="width:${v||0}%;height:100%;background:${effColor(v)}"></div></div><b style="color:${effColor(v)};min-width:36px;text-align:right">${effPct(v)}</b></div>`;
+    const th = (x, a) => `<th style="padding:10px 12px;text-align:${a||'center'};font-size:11px;text-transform:uppercase">${x}</th>`;
+    const members = d.members.filter(m => (m.taskOnTime+m.taskDelayed+m.taskPending+m.reportOnTime+m.reportLate) > 0 || true);
+    el.innerHTML = `
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
+        ${tile('Overall team efficiency', effPct(t.efficiency), `${t.taskOnTime + t.reportOnTime} on time · ${t.taskDelayed + t.reportLate} late/delayed`, effColor(t.efficiency))}
+        ${tile('Tasks on time', effPct(t.taskRate), `${t.taskOnTime} done on time · ${t.taskDelayed} delayed · ${t.taskPending} still open`, effColor(t.taskRate))}
+        ${tile('Reports on time', effPct(t.reportRate), `${t.reportOnTime} on time · ${t.reportLate} late`, effColor(t.reportRate))}
+      </div>
+      ${d.departments.length > 1 ? `
+      <div class="card" style="overflow-x:auto;margin-bottom:14px">
+        <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:8px">By department</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:560px">
+          <thead><tr style="background:var(--navy);color:#fff">${th('Department','left')}${th('People')}${th('Tasks on time')}${th('Reports on time')}${th('Efficiency')}</tr></thead>
+          <tbody>${d.departments.map((x,i) => `<tr style="background:${i%2?'var(--gray-50)':'#fff'};border-bottom:1px solid var(--gray-100)">
+            <td style="padding:10px 12px;font-weight:600;color:var(--navy)">${escapeHtml(x.department)}</td>
+            <td style="padding:10px 12px;text-align:center">${x.memberCount}</td>
+            <td style="padding:10px 12px;text-align:center;color:${effColor(x.taskRate)};font-weight:700">${effPct(x.taskRate)}</td>
+            <td style="padding:10px 12px;text-align:center;color:${effColor(x.reportRate)};font-weight:700">${effPct(x.reportRate)}</td>
+            <td style="padding:10px 12px">${bar(x.efficiency)}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>` : ''}
+      <div class="card" style="overflow-x:auto;margin-bottom:14px">
+        <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:8px">By team member</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:720px">
+          <thead><tr style="background:var(--navy);color:#fff">${th('Name','left')}${th('Tasks on time')}${th('Tasks delayed')}${th('Reports on time')}${th('Reports late')}${th('Efficiency')}</tr></thead>
+          <tbody>${members.map((m,i) => `<tr style="background:${i%2?'var(--gray-50)':'#fff'};border-bottom:1px solid var(--gray-100)">
+            <td style="padding:10px 12px;font-weight:600;color:var(--navy)">${escapeHtml(m.name)}${d.departments.length>1?`<div style="font-size:10px;color:var(--gray-400);font-weight:400">${escapeHtml(m.department||'')}</div>`:''}</td>
+            <td style="padding:10px 12px;text-align:center">${m.taskOnTime}</td>
+            <td style="padding:10px 12px;text-align:center">${m.taskDelayed ? `<span style="color:#991B1B;font-weight:700">${m.taskDelayed}</span>` : '0'}</td>
+            <td style="padding:10px 12px;text-align:center">${m.reportOnTime}</td>
+            <td style="padding:10px 12px;text-align:center">${m.reportLate ? `<span style="color:#991B1B;font-weight:700">${m.reportLate}</span>` : '0'}</td>
+            <td style="padding:10px 12px">${bar(m.efficiency)}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>
+      ${d.lateReports.length ? `
+      <div class="card">
+        <div style="font-weight:700;font-size:13px;color:var(--navy);margin-bottom:8px">Late reports and the reasons given</div>
+        ${d.lateReports.map(l => `<div style="border-bottom:1px solid var(--gray-100);padding:9px 0">
+          <div style="font-size:12.5px;font-weight:600;color:var(--navy)">${escapeHtml(l.title)} <span style="font-weight:400;color:var(--gray-500)">— ${escapeHtml(l.name)}, ${new Date(l.submittedAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short'})}${l.daysLate?` · ${l.daysLate} working day${l.daysLate!==1?'s':''} late`:''}</span></div>
+          <div style="font-size:12px;color:${l.reason?'var(--gray-600)':'var(--gray-400)'};margin-top:2px">${l.reason ? escapeHtml(l.reason) : 'No reason recorded (submitted before reasons were required)'}</div>
+        </div>`).join('')}
+      </div>` : ''}
+      <div style="font-size:11px;color:var(--gray-400);margin-top:8px">Efficiency = items delivered on time ÷ items that have had their chance to be late. Tasks still inside their planned week are left out until the week ends; a report is on time if handed in on or before its due date.</div>`;
+  } catch(e) {
+    el.innerHTML = `<div style="text-align:center;padding:30px;color:var(--red);font-size:13px">${e.message}</div>`;
+  }
+}
+
 // ── My Profile ────────────────────────────────────────────────────────────────
 // Shows a person exactly what the system currently has on file for them — the
 // same department/role/accessLevel every permission and visibility check in the
@@ -4710,6 +4958,10 @@ async function loadMyReports() {
             <div style="font-size:11px;color:#92400E;margin-top:4px">Excel (.xlsx) or CSV accepted</div>
           </div>
           <input type="file" id="report-upload-${s.id||s._id}" accept=".xlsx,.xls,.csv,.pdf" style="display:none" onchange="submitReport('${s.id||s._id}',this)">
+          ${daysLeft < 0 ? `<div style="margin-top:8px;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 12px">
+            <div style="font-size:11px;font-weight:700;color:#B91C1C;margin-bottom:5px">⚠ This report is past its due date — a reason is required before you can submit it</div>
+            <textarea id="report-late-${s.id||s._id}" class="form-input" rows="2" placeholder="Why is this report late? (required)" style="font-size:12px;padding:8px 12px;resize:vertical"></textarea>
+          </div>` : ''}
           <div style="margin-top:8px">
             <input type="text" id="report-notes-${s.id||s._id}" class="form-input" placeholder="Add notes for this submission (optional)" style="font-size:12px;padding:8px 12px">
           </div>
@@ -4726,10 +4978,19 @@ async function submitReport(scheduleId, fileInput) {
   if (!fileInput.files[0]) return;
   const file = fileInput.files[0];
   const notes = document.getElementById('report-notes-' + scheduleId)?.value || '';
+  const lateEl = document.getElementById('report-late-' + scheduleId);
+  const lateReason = lateEl ? lateEl.value.trim() : '';
+  if (lateEl && lateReason.length < 5) {
+    toast('⚠ This report is late — please explain why before submitting');
+    fileInput.value = '';
+    lateEl.focus();
+    return;
+  }
   const formData = new FormData();
   formData.append('report', file);
   formData.append('scheduleId', scheduleId);
   formData.append('notes', notes);
+  if (lateReason) formData.append('lateReason', lateReason);
   try {
     toast('Uploading report...');
     const headers = {};
@@ -4814,6 +5075,7 @@ async function loadWorkflows() {
           </div>
           <span class="submission-status ${getStatusClass(s.reviewStatus)}">${getStatusLabel(s.reviewStatus)}</span>
         </div>
+        ${s.isLate && s.lateReason ? `<div style="font-size:12px;color:#B91C1C;margin-bottom:8px;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:7px 10px"><b>⏰ Submitted late.</b> Reason: ${escapeHtml(s.lateReason)}</div>` : ''}
         ${s.notes ? `<div style="font-size:12px;color:var(--gray-600);margin-bottom:8px;font-style:italic">"${s.notes}"</div>` : ''}
         ${s.reviewNote ? `<div style="font-size:11px;color:var(--gray-500);margin-bottom:8px;background:var(--gray-50);padding:6px 10px;border-radius:6px;border-left:3px solid var(--gray-200)">💬 Reviewer note: ${s.reviewNote}</div>` : ''}
         ${s.reviewedBy ? `<div style="font-size:10px;color:var(--gray-400);margin-bottom:8px">Reviewed by ${s.reviewedBy} · ${s.reviewedAt ? new Date(s.reviewedAt).toLocaleDateString('en-GB',{day:'2-digit',month:'short'}) : ''}${typeof s.score==='number' ? ' · Accuracy score: '+s.score+'/5' : ''}</div>` : ''}
