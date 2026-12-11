@@ -1236,6 +1236,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
                 <div style="font-size:10px;color:var(--gray-400)">Growth story · Key metrics</div>
               </div>
             </div>
+            <div class="section-label">Report name</div>
+            <input id="query-report-name" class="form-input" type="text" maxlength="120" placeholder="e.g. November 2026 Management Accounts — Finance" style="margin-bottom:6px">
+            <div style="font-size:10.5px;color:var(--gray-500);margin-bottom:12px">This becomes the report's title, on screen and in the PDF. Leave it blank to use the style name.</div>
             <button class="analyze-btn" id="build-report-btn" onclick="buildStructuredReport()"><span>📄</span> Build Report</button>
           </div>
         </div>
@@ -5199,6 +5202,7 @@ Provide a detailed, specific, actionable response. Use markdown formatting with 
   try {
     const answer = await callAI(messages[messages.length-1].content, 1000);
     queryConversation.push({ role: 'assistant', content: answer });
+    window._queryReportName='';
     displayQueryOutput(question, answer);
     document.getElementById('query-input').value = '';
   } catch(e) {
@@ -5215,10 +5219,12 @@ async function buildStructuredReport() {
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Building report...';
 
   const stylePrompt = REPORT_STYLE_PROMPTS[selectedReportStyle] || REPORT_STYLE_PROMPTS.financial;
+  const reportName = (document.getElementById('query-report-name')?.value || '').trim();
+  window._queryReportName = reportName;
   const prompt = `You are a professional financial analyst and report writer for SARE Analytics.
 
 ${stylePrompt}
-
+${reportName ? `\nREPORT TITLE: This report is titled exactly "${reportName}". Use that exact title as the report's main heading and make the content fit that title and the period or scope it names. Do not invent a different title.\n` : ''}
 DATA TO REPORT ON:
 Summary: ${contextData.summary||''}
 KPIs: ${(contextData.kpis||[]).map(k=>`${k.label}: ${k.value} (${k.delta})`).join(', ')}
@@ -5234,7 +5240,7 @@ Generate the complete report now. Use markdown. Be specific with numbers from th
   try {
     const report = await callAI(prompt, 4096);
     const styleLabels = { financial:'Financial Report', management:'Management Accounts', board:'Board Report', audit:'Audit Report', dashboard:'Dashboard Report', investor:'Investor Brief' };
-    displayQueryOutput(styleLabels[selectedReportStyle]||'Report', report, true);
+    displayQueryOutput(reportName || styleLabels[selectedReportStyle]||'Report', report, true);
   } catch(e) { toast('Report build failed: ' + e.message); }
   btn.disabled = false; btn.innerHTML = '<span>📄</span> Build Report';
 }
@@ -5271,7 +5277,7 @@ function markdownToHtml(text) {
 
 function displayQueryOutput(question, answer, isReport=false) {
   document.getElementById('query-output').style.display = 'block';
-  document.getElementById('query-output-title').textContent = isReport ? '📄 Structured Report' : '💬 AI Response';
+  document.getElementById('query-output-title').textContent = isReport ? '📄 ' + (window._queryReportName || 'Structured Report') : '💬 AI Response';
   let html = markdownToHtml(answer);
   let banner = '';
   if (isReport) {
@@ -5282,7 +5288,7 @@ function displayQueryOutput(question, answer, isReport=false) {
       <div style="display:flex;align-items:center;gap:12px">
         <span style="font-size:24px">${styleIcons[selectedReportStyle]||'📄'}</span>
         <div>
-          <div style="font-size:15px;font-weight:700;color:#fff">${styleLabels[selectedReportStyle]||question}</div>
+          <div style="font-size:15px;font-weight:700;color:#fff">${escapeHtml(window._queryReportName || styleLabels[selectedReportStyle] || question)}</div>
           <div style="font-size:11px;color:rgba(255,255,255,0.7)">Generated ${dateStr}</div>
         </div>
       </div>
