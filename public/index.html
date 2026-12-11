@@ -2608,18 +2608,25 @@ function exportSwotReportPDF() {
   w.document.write('<html><head><title>'+safeTitle+'</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}body{font-family:Georgia,serif;max-width:800px;margin:0 auto;line-height:1.7;color:#1a1a1a;font-size:13px;position:relative}h1,h2,h3{color:#004880}.no-print{}@media print{.no-print{display:none!important}}'+SARE_WM_CSS+'</style></head><body>'
     +'<div class="sare-wm"></div>'
     +'<div class="no-print" style="position:fixed;top:12px;right:12px;z-index:999;display:flex;gap:8px"><button onclick="window.print()" title="Tip: if colors or logo do not appear, click More settings in the print dialog and enable Background graphics" style="padding:10px 20px;background:#004880;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer">🖨️ Save as PDF</button><button onclick="window.close()" style="padding:10px 16px;background:#f3f4f6;color:#374151;border:none;border-radius:8px;font-size:14px;cursor:pointer">✕ Close</button></div>'
-    +'<div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;position:relative;z-index:1"><div style="display:flex;align-items:center;gap:14px"><img src="'+SARE_MARK_WHITE+'" style="height:46px;width:auto;object-fit:contain"><div><div style="font-size:17px;font-weight:700;color:#fff">SARE Workflow Management System</div><div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:1px"></div></div></div><div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.8)">'+pdfDate+'</div></div></div>'
-    +'<div style="padding:0 28px 28px;position:relative;z-index:1"><h1 style="font-size:20px;font-weight:700;color:#004880;margin-bottom:20px;border-bottom:2px solid #004880;padding-bottom:10px">'+safeTitle+'</h1><div style="font-family:Georgia,serif;font-size:13px;line-height:1.7;color:#1a1a1a">'+renderedBody+'</div>'
+    +'<div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;position:relative;z-index:1"><div style="display:flex;align-items:center;gap:14px"><img src="'+SARE_MARK_WHITE+'" style="height:46px;width:auto;object-fit:contain"><div><div style="font-size:17px;font-weight:700;color:#fff">'+safeTitle+'</div></div></div><div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.85)">Generated '+pdfDate+'</div></div></div>'
+    +'<div style="padding:0 28px 28px;position:relative;z-index:1"><div style="font-family:Georgia,serif;font-size:13px;line-height:1.7;color:#1a1a1a">'+renderedBody+'</div>'
     +'<div style="margin-top:32px;padding-top:12px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#9ca3af"><div style="display:flex;align-items:center;gap:8px"><img src="'+SARE_MARK_BLUE+'" style="height:20px;width:auto;object-fit:contain"><span>SARE Workflow Management System · sare.africa</span></div><span>Confidential · Generated '+pdfDate+'</span></div>'
     +'</div></body></html>');
   w.document.close();
   setTimeout(() => w.print(), 600);
 }
 
+// A readable report title from an uploaded file name: "Accrued& Monthly Bills.xlsx" -> "Accrued & Monthly Bills"
+function cleanReportName(name){
+  if(!name) return '';
+  return String(name).replace(/\.(xlsx?|csv|pdf|docx?|txt)$/i,'').replace(/_+/g,' ').replace(/(\S)&/g,'$1 &').replace(/\s+/g,' ').trim();
+}
+
 function exportViaPrint(d, title, sections) {
   sections = sections || { summary:true, kpis:true, swot:true, insights:true, recommendations:true, checklist:true };
   const roleLabel = ROLE_LABELS[d?.role] || d?.role || 'Report';
   const date = new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
+  const reportTitle = escapeHtml(title || cleanReportName(d?.filename) || d?.title || 'Report');
 
   const kpiCards = (d?.kpis||[]).map(k => `
     <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px 16px;min-width:120px;flex:1">
@@ -2653,8 +2660,8 @@ function exportViaPrint(d, title, sections) {
     const [bg,border,text] = colors[ins.type]||colors.info;
     return `<div style="background:${bg};border:1px solid ${border};border-radius:8px;padding:12px 14px;margin-bottom:8px;display:flex;gap:12px;align-items:flex-start">
       <div>
-        <div style="font-size:12px;font-weight:700;color:#0b1929;margin-bottom:4px">${ins.title} <span style="background:${border};color:${text};font-size:10px;padding:1px 8px;border-radius:10px;font-weight:700">${ins.badge}</span></div>
-        <div style="font-size:12px;color:#6b7280;line-height:1.5">${ins.body}</div>
+        <div style="font-size:12px;font-weight:700;color:#0b1929;margin-bottom:4px">${ins.title||ins.heading||''} ${ins.badge?`<span style="background:${border};color:${text};font-size:10px;padding:1px 8px;border-radius:10px;font-weight:700">${ins.badge}</span>`:''}</div>
+        <div style="font-size:12px;color:#6b7280;line-height:1.5">${ins.body||''}</div>
       </div>
     </div>`;
   }).join('');
@@ -2678,7 +2685,7 @@ function exportViaPrint(d, title, sections) {
   const printWindow = window.open('','_blank','width=900,height=700');
   printWindow.document.write(`<!DOCTYPE html><html><head>
     <meta charset="UTF-8">
-    <title>SARE Workflow Management System — ${title||roleLabel}</title>
+    <title>${reportTitle}</title>
     <style>
       @page{size:A4;margin:12mm}
       *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -2705,20 +2712,18 @@ function exportViaPrint(d, title, sections) {
       <div style="display:flex;align-items:center;gap:14px">
         <img src="${SARE_MARK_WHITE}" style="height:46px;width:auto;object-fit:contain">
         <div>
-          <div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-0.02em">SARE Workflow Management System</div>
+          <div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-0.02em">${reportTitle}</div>
           <div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:1px"></div>
         </div>
       </div>
       <div style="text-align:right">
-        <div style="font-size:12px;color:rgba(255,255,255,0.8)">${date}</div>
-        <div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:2px">${roleLabel}</div>
+        <div style="font-size:12px;color:rgba(255,255,255,0.85)">Generated ${date}</div>
       </div>
     </div>
 
     <div style="padding:0 28px 28px">
 
       <!-- TITLE + SUMMARY -->
-      <h1 style="font-size:20px;font-weight:700;color:#0b1929;letter-spacing:-0.02em;margin-bottom:10px">${title||'Executive Intelligence Report'}</h1>
       ${sections.summary ? `<div style="background:#f0f7ff;border-left:4px solid #1B6FE4;padding:12px 16px;border-radius:0 8px 8px 0;font-size:13px;color:#374151;line-height:1.6;margin-bottom:20px">${d?.summary||''}</div>` : ''}
 
       <!-- KPIs -->
@@ -2822,7 +2827,7 @@ function exportKpiReportPDF() {
 const printWindow = window.open('','_blank','width=900,height=700');
   printWindow.document.write(`<!DOCTYPE html><html><head>
     <meta charset="UTF-8">
-    <title>SARE Workflow Management System — ${title||roleLabel}</title>
+    <title>${title}</title>
     <style>
       @page{size:A4;margin:12mm}
       *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -2849,13 +2854,13 @@ const printWindow = window.open('','_blank','width=900,height=700');
       <div style="display:flex;align-items:center;gap:14px">
         <img src="${SARE_MARK_WHITE}" style="height:46px;width:auto;object-fit:contain">
         <div>
-          <div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-0.02em">SARE Workflow Management System</div>
+          <div style="font-size:18px;font-weight:700;color:#fff;letter-spacing:-0.02em">${title}</div>
           <div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:1px"></div>
         </div>
       </div>
       <div style="text-align:right">
-        <div style="font-size:12px;color:rgba(255,255,255,0.8)">${date}</div>
-        <div style="font-size:11px;color:rgba(255,255,255,0.5);margin-top:2px">${roleLabel}</div>
+        <div style="font-size:12px;color:rgba(255,255,255,0.85)">Generated ${date}</div>
+        <div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:2px">${roleLabel}</div>
       </div>
     </div>
 
@@ -2930,7 +2935,7 @@ function exportCurrentViewPDF(){
   const w=window.open('','_blank','width=1000,height=800');
   if(!w){ toast('Allow pop-ups to export the PDF'); return; }
   const safe=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>SARE Workflow Management System — ${safe(title)}</title>
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${safe(title)}</title>
     <style>${css}</style>
     <style>
       @page{size:A4;margin:12mm}
@@ -2951,11 +2956,10 @@ function exportCurrentViewPDF(){
     <div class="no-print"><button onclick="window.print()" title="Tip: if colors or logo do not appear, enable Background graphics in the print dialog" style="background:#004880;color:#fff">🖨️ Save as PDF</button><button onclick="window.close()" style="background:#f3f4f6;color:#374151">✕ Close</button></div>
     <div class="sare-wm"></div>
     <div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;position:relative;z-index:1">
-      <div style="display:flex;align-items:center;gap:14px"><img src="${SARE_MARK_WHITE}" style="height:46px;width:auto"><div style="font-size:18px;font-weight:700;color:#fff">SARE Workflow Management System</div></div>
-      <div style="text-align:right;font-size:12px;color:rgba(255,255,255,0.8)">${date}<div style="font-size:11px;color:rgba(255,255,255,0.6)">${safe(USER?.name||'')}</div></div>
+      <div style="display:flex;align-items:center;gap:14px"><img src="${SARE_MARK_WHITE}" style="height:46px;width:auto"><div style="font-size:18px;font-weight:700;color:#fff">${safe(title)}</div></div>
+      <div style="text-align:right;font-size:12px;color:rgba(255,255,255,0.85)">Generated ${date}<div style="font-size:11px;color:rgba(255,255,255,0.6)">${safe(USER?.name||'')}</div></div>
     </div>
     <div style="padding:0 28px 28px;position:relative;z-index:1">
-      <h1 style="font-size:20px;font-weight:700;color:#0b1929;margin-bottom:4px">${safe(title)}</h1>
       ${sub?`<div style="font-size:12px;color:#6b7280;margin-bottom:14px">${safe(sub)}</div>`:''}
       <div class="pdf-body">${clone.innerHTML}</div>
       <div style="margin-top:32px;padding-top:12px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#9ca3af">
@@ -4705,7 +4709,7 @@ function displayQueryOutput(question, answer, isReport=false) {
         <span style="font-size:24px">${styleIcons[selectedReportStyle]||'📄'}</span>
         <div>
           <div style="font-size:15px;font-weight:700;color:#fff">${styleLabels[selectedReportStyle]||question}</div>
-          <div style="font-size:11px;color:rgba(255,255,255,0.7)">Generated by SARE Workflow Management System · ${dateStr}</div>
+          <div style="font-size:11px;color:rgba(255,255,255,0.7)">Generated ${dateStr}</div>
         </div>
       </div>
     </div>`;
@@ -4729,7 +4733,7 @@ function exportQueryOutput() {
 
   const printWindow = window.open('','_blank','width=900,height=700');
   printWindow.document.write(`<!DOCTYPE html><html><head>
-    <meta charset="UTF-8"><title>SARE Workflow Management System — ${title}</title>
+    <meta charset="UTF-8"><title>${title}</title>
     <style>
       @page{size:A4;margin:12mm}
       *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -4763,9 +4767,9 @@ function exportQueryOutput() {
     <div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;position:relative;z-index:1">
       <div style="display:flex;align-items:center;gap:14px">
         <img src="${SARE_MARK_WHITE}" style="height:46px;width:auto;object-fit:contain">
-        <div><div style="font-size:17px;font-weight:700;color:#fff">SARE Workflow Management System</div><div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:1px"></div></div>
+        <div><div style="font-size:17px;font-weight:700;color:#fff">${title}</div></div>
       </div>
-      <div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.8)">${date}</div></div>
+      <div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.85)">Generated ${date}</div></div>
     </div>
     <div style="padding:0 28px 28px;position:relative;z-index:1">
       ${el.innerHTML}
@@ -6731,7 +6735,7 @@ function exportChatMessage(index, format) {
   if (format === 'pdf') {
     const printWindow = window.open('','_blank','width=900,height=700');
     printWindow.document.write(`<!DOCTYPE html><html><head>
-      <meta charset="UTF-8"><title>SARE Workflow Management System — ${title}</title>
+      <meta charset="UTF-8"><title>${title}</title>
       <style>
         @page{size:A4;margin:12mm}
         *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -6758,12 +6762,11 @@ function exportChatMessage(index, format) {
       <div style="background:#004880;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;position:relative;z-index:1">
         <div style="display:flex;align-items:center;gap:14px">
           <img src="${SARE_MARK_WHITE}" style="height:46px;width:auto;object-fit:contain">
-          <div><div style="font-size:17px;font-weight:700;color:#fff">SARE Workflow Management System</div><div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:1px"></div></div>
+          <div><div style="font-size:17px;font-weight:700;color:#fff">${title}</div></div>
         </div>
-        <div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.8)">${date}</div></div>
+        <div style="text-align:right"><div style="font-size:12px;color:rgba(255,255,255,0.85)">Generated ${date}</div></div>
       </div>
       <div style="padding:0 28px 28px;position:relative;z-index:1">
-        <h1>${title}</h1>
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.7;color:#1a1a1a">${bodyHtml}</div>
         <div style="margin-top:32px;padding-top:12px;border-top:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#9ca3af">
           <div style="display:flex;align-items:center;gap:8px"><img src="${SARE_MARK_BLUE}" style="height:20px;width:auto;object-fit:contain"><span>SARE Workflow Management System · sare.africa</span></div>
@@ -6788,7 +6791,7 @@ function exportChatMessage(index, format) {
       <body>
         <table width="100%" style="background:#004880;margin-bottom:16px"><tr>
           <td style="padding:14px 20px"><img src="${SARE_MARK_WHITE}" width="72" height="43" style="vertical-align:middle">
-            <span style="color:#fff;font-size:15pt;font-weight:bold;margin-left:10px">SARE Workflow Management System</span><span style="color:#cfe3f7;font-size:10pt;margin-left:8px"></span></td>
+            <span style="color:#fff;font-size:15pt;font-weight:bold;margin-left:10px">${title}</span><span style="color:#cfe3f7;font-size:10pt;margin-left:8px"></span></td>
         </tr></table>
         <h1>${title}</h1>
         <div class="meta">Generated ${date}</div>
