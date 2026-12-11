@@ -2382,11 +2382,13 @@ app.post('/api/tasks', auth, async (req,res) => {
     // A secondary task belongs to a core task: same owner, and it must be planned on a
     // day inside the core task's start–end window so the timeline stays honest.
     let coreDoc = null;
+    if (!coreId) return res.status(400).json({ error: 'Every task belongs to a core task — choose the core task this sprint task delivers (add a core task first if you have none)' });
     if (coreId) {
       coreDoc = await coreTasksDb.findOne({ _id: coreId });
       if (!coreDoc) return res.status(404).json({ error: 'That core task was not found' });
-      if (coreDoc.ownerId !== ownerIdVal) return res.status(403).json({ error: 'A secondary task must belong to the same person as its core task' });
-      if (!plannedDate) return res.status(400).json({ error: 'Pick the day for this secondary task — it must fall within the core task’s dates' });
+      if (coreDoc.completedAt) return res.status(400).json({ error: 'That core task is already complete — reopen it to add more sprint tasks' });
+      if (coreDoc.ownerId !== ownerIdVal) return res.status(403).json({ error: 'A sprint task must belong to the same person as its core task' });
+      if (!plannedDate) return res.status(400).json({ error: 'Pick the day for this sprint task — it must fall within the core task’s dates' });
       if (plannedDate < coreDoc.startDate || plannedDate > coreDoc.endDate)
         return res.status(400).json({ error: `Pick a day between ${coreDoc.startDate} and ${coreDoc.endDate} — the core task’s dates` });
     }
