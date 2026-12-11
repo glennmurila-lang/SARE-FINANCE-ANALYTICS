@@ -2999,8 +2999,8 @@ async function openAddUser(){
       <select class="form-select" id="m-title" onchange="syncAccessLevel()">${titles.map(t=>`<option value="${t.name}" data-level="${t.accessLevel}">${t.name}</option>`).join('')}</select>
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role">${roles.length?roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join(''):'<option value="">— No roles yet —</option>'}</select>
-      ${roles.length?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No roles exist yet. Create them under Admin → Roles &amp; Titles → New role.</div>'}
+      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${roles.length?'':'<option value="">— Choose a role —</option>'}${roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
+      ${roleAddBox()}
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
@@ -3014,6 +3014,41 @@ async function openAddUser(){
   document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddUser()">Add user</button>`;
   document.getElementById('modal-overlay').style.display='flex';
   syncAccessLevel();
+}
+
+function roleAddBox(){
+  return `<div id="role-add-box" style="display:none;margin-top:8px;padding:10px;border:1px dashed var(--gray-300);border-radius:8px;background:var(--gray-50)">
+    <div style="font-size:11px;color:var(--gray-600);margin-bottom:6px">New role — what this person does (e.g. Tax Specialist)</div>
+    <div style="display:flex;gap:6px"><input class="form-input" id="m-newrole" type="text" placeholder="Role name" style="flex:1">
+    <button type="button" class="btn-primary" style="width:auto;padding:7px 14px" onclick="createRoleInline()">Create</button>
+    <button type="button" class="btn-secondary" style="width:auto;padding:7px 12px" onclick="cancelRoleInline()">Cancel</button></div></div>`;
+}
+let _prevRoleValue='';
+function onRoleSelectChange(){
+  const sel=document.getElementById('m-role'); const box=document.getElementById('role-add-box');
+  if(sel.value==='__new__'){ box.style.display='block'; document.getElementById('m-newrole').focus(); }
+  else { box.style.display='none'; _prevRoleValue=sel.value; }
+}
+function cancelRoleInline(){
+  const sel=document.getElementById('m-role');
+  sel.value=_prevRoleValue&&[...sel.options].some(o=>o.value===_prevRoleValue)?_prevRoleValue:(sel.options[0]?.value||'');
+  if(sel.value==='__new__')sel.selectedIndex=0;
+  document.getElementById('role-add-box').style.display='none';
+}
+async function createRoleInline(){
+  const name=document.getElementById('m-newrole').value.trim();
+  const err=document.getElementById('modal-error'); err.style.display='none';
+  if(!name){err.textContent='Enter a role name';err.style.display='block';return;}
+  try{
+    const r=await api('/api/roles','POST',{name,accessLevel:'analyst',canSeeAllDepts:false,description:''});
+    const sel=document.getElementById('m-role');
+    const opt=document.createElement('option'); opt.value=r.name||name; opt.textContent=r.name||name;
+    sel.insertBefore(opt, sel.querySelector('option[value="__new__"]'));
+    sel.value=opt.value; _prevRoleValue=opt.value;
+    document.getElementById('role-add-box').style.display='none';
+    document.getElementById('m-newrole').value='';
+    toast('✅ Role "'+opt.value+'" created');
+  }catch(e){err.textContent=e.message;err.style.display='block';}
 }
 
 function syncAccessLevel(){
@@ -3034,7 +3069,7 @@ async function submitAddUser(){
       name:document.getElementById('m-name').value.trim(),
       email:document.getElementById('m-email').value.trim(),
       password:document.getElementById('m-pass').value,
-      role:document.getElementById('m-role').value,
+      role:(document.getElementById('m-role').value==='__new__'?'':document.getElementById('m-role').value),
       title:document.getElementById('m-title').value,
       department:document.getElementById('m-dept').value,
       accessLevel:document.getElementById('m-level').value,
@@ -3060,7 +3095,8 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,tit
       ${title?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No title set yet — access stays as it is until you choose one.</div>'}
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role">${(role&&!roles.some(r=>r.name.toLowerCase()===String(role).toLowerCase()))?`<option value="${role}" selected>${role}</option>`:''}${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}</select>
+      <select class="form-select" id="m-role" onchange="onRoleSelectChange()">${(role&&!roles.some(r=>r.name.toLowerCase()===String(role).toLowerCase()))?`<option value="${role}" selected>${role}</option>`:''}${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}<option value="__new__">＋ Add a new role…</option></select>
+      ${roleAddBox()}
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
@@ -3120,7 +3156,7 @@ async function resetAndSendPassword(id, email){
 
 async function submitEditUser(id,active){
   document.getElementById('modal-error').style.display='none';
-  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:document.getElementById('m-role').value,title:document.getElementById('m-title').value||undefined,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked};
+  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:(document.getElementById('m-role').value==='__new__'?undefined:document.getElementById('m-role').value),title:document.getElementById('m-title').value||undefined,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked};
   try{await api('/api/admin/users/'+id,'PUT',body);closeModal();loadUsers();toast('✅ User updated');}
   catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
