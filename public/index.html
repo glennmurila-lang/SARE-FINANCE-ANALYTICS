@@ -2999,7 +2999,8 @@ async function openAddUser(){
       <select class="form-select" id="m-title" onchange="syncAccessLevel()">${titles.map(t=>`<option value="${t.name}" data-level="${t.accessLevel}">${t.name}</option>`).join('')}</select>
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role">${roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join('')}</select>
+      <select class="form-select" id="m-role">${roles.length?roles.map(r=>`<option value="${r.name}">${r.name}</option>`).join(''):'<option value="">— No roles yet —</option>'}</select>
+      ${roles.length?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No roles exist yet. Create them under Admin → Roles &amp; Titles → New role.</div>'}
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
@@ -3059,7 +3060,7 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,tit
       ${title?'':'<div style="font-size:11px;color:#B45309;margin-top:4px">No title set yet — access stays as it is until you choose one.</div>'}
     </div>
     <div class="form-group"><label class="form-label">Role — what they do</label>
-      <select class="form-select" id="m-role">${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}</select>
+      <select class="form-select" id="m-role">${(role&&!roles.some(r=>r.name.toLowerCase()===String(role).toLowerCase()))?`<option value="${role}" selected>${role}</option>`:''}${roles.map(r=>`<option value="${r.name}" ${r.name.toLowerCase()===String(role).toLowerCase()?'selected':''}>${r.name}</option>`).join('')}</select>
     </div>
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
