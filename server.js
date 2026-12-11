@@ -1565,8 +1565,15 @@ app.get('/api/submissions/pending', auth, async (req,res) => {
 app.post('/api/submissions', auth, upload.single('report'), async (req,res) => {
   try {
     const { scheduleId, notes } = req.body;
+    const lateReason = String(req.body.lateReason || '').trim();
     const schedule = await schedulesDb.findOne({ _id: scheduleId });
     if (!schedule) return res.status(404).json({ error: 'Schedule not found' });
+    // Past the due DAY, a submission is still accepted — but only with an
+    // explanation, so a manager can see why it slipped instead of just that it did.
+    const submittedLate = !!schedule.nextDue && !isSubmittedOnTime(schedule.nextDue, new Date());
+    if (submittedLate && lateReason.length < 5) {
+      return res.status(400).json({ error: 'This report is past its due date — please give a reason for the delay before submitting.', code: 'LATE_REASON_REQUIRED' });
+    }
     let reportText = '';
     if (req.file) {
       if (req.file.originalname.endsWith('.csv')) {
@@ -1592,6 +1599,7 @@ app.post('/api/submissions', auth, upload.single('report'), async (req,res) => {
       fileMime: req.file?.mimetype || null,
       notes: notes||'', reportText,
       dueDateAtSubmission: schedule.nextDue ? new Date(schedule.nextDue) : null,
+      isLate: submittedLate, lateReason: submittedLate ? lateReason : '',
       status: 'submitted', createdAt: new Date()
     });
     const nextDue = calcNextDue(schedule.frequency, new Date(schedule.nextDue));
@@ -1791,7 +1799,7 @@ app.get('/api/kpis/assignees', auth, async (req,res) => {
       const createdAt = new Date(s.createdAt);
       if (s.dueDateAtSubmission) {
         const due = new Date(s.dueDateAtSubmission);
-        if (createdAt.getTime() <= due.getTime()) {
+        if (isSubmittedOnTime(due, createdAt)) {
           a.onTimeCount++;
         } else {
           a.lateCount++;
@@ -1921,7 +1929,7 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
       b.total++;
       if (s.dueDateAtSubmission) {
         const due = new Date(s.dueDateAtSubmission);
-        if (createdAt.getTime() <= due.getTime()) b.onTimeCount++; else b.lateCount++;
+        if (isSubmittedOnTime(due, createdAt)) b.onTimeCount++; else b.lateCount++;
       }
       if (typeof s.score === 'number') { b.scoreSum += s.score; b.scoreCount++; }
     });
@@ -1940,6 +1948,20 @@ app.get('/api/kpis/trend', auth, async (req,res) => {
     res.json({ granularity, buckets: result });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
+
+// SARE's team is in East Africa Time (UTC+3), but the server (Render) runs in UTC.
+// A due date is a calendar DAY, not a moment: a report due on the 10th is on time
+// at any point on the 10th, and only late from the 11th. Comparing raw timestamps
+// (submittedAt <= dueDate-at-midnight) wrongly flagged anything handed in after
+// 00:00 on the due day as late. Both sides are reduced to their EAT calendar date
+// and compared as dates.
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+function eatDayKey(date) {
+  return new Date(new Date(date).getTime() + EAT_OFFSET_MS).toISOString().slice(0, 10);
+}
+function isSubmittedOnTime(dueDate, submittedAt) {
+  return eatDayKey(submittedAt) <= eatDayKey(dueDate);
+}
 
 // SARE works Monday–Saturday; Sunday is never counted toward "days late" or "days
 // until due" so a weekend doesn't distort KPI efficiency or reminder timing. Counts
@@ -2213,6 +2235,9 @@ app.get('/api/tasks/team', auth, async (req,res) => {
     if (!isExec && !isSenior && !isAdmin) return res.status(403).json({ error: 'Manager level or above required' });
 
     const weekKey = req.query.week || currentWeekKey();
+    // A from/to window (month or custom range) replaces the single-week view.
+    const period = parsePeriod(req.query);
+    const inPeriod = t => !period || (taskFilterDate(t) >= period.from && taskFilterDate(t) < period.toExclusive);
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const userQuery = visibleDepts ? { department: { $in: visibleDepts } } : {};
     const teamUsers = await db.find(userQuery, { password: 0 });
@@ -2220,12 +2245,18 @@ app.get('/api/tasks/team', auth, async (req,res) => {
 
     if (req.query.userId) {
       if (!teamIds.includes(req.query.userId)) return res.status(403).json({ error: 'That person is not in a department you can see' });
+      if (period) {
+        const tasks = (await tasksDb.find({ ownerId: req.query.userId }).sort({ createdAt: 1 })).filter(inPeriod);
+        return res.json({ userId: req.query.userId, from: req.query.from, to: req.query.to, tasks: tasks.map(t => ({ ...t, id: t._id })), summary: aggregateTaskSummaries(tasks) });
+      }
       const tasks = await tasksDb.find({ ownerId: req.query.userId, weekKey }).sort({ createdAt: 1 });
       const summary = weekTaskSummary(tasks, weekKey);
       return res.json({ userId: req.query.userId, weekKey, tasks: tasks.map(t => ({ ...t, id: t._id })), summary });
     }
 
-    const allTasks = await tasksDb.find({ ownerId: { $in: teamIds }, weekKey });
+    const allTasks = period
+      ? (await tasksDb.find({ ownerId: { $in: teamIds } })).filter(inPeriod)
+      : await tasksDb.find({ ownerId: { $in: teamIds }, weekKey });
     const byUser = {};
     teamUsers.forEach(u => {
       byUser[u._id] = { userId: u._id, name: u.name, department: u.department, todo: 0, in_progress: 0, done: 0, total: 0, tasks: [] };
@@ -2238,14 +2269,128 @@ app.get('/api/tasks/team', auth, async (req,res) => {
       row.tasks.push(t);
     });
     const members = Object.values(byUser).map(row => {
-      const summary = weekTaskSummary(row.tasks, weekKey);
+      const summary = period ? aggregateTaskSummaries(row.tasks) : weekTaskSummary(row.tasks, weekKey);
       return {
         userId: row.userId, name: row.name, department: row.department,
         todo: row.todo, in_progress: row.in_progress, done: row.done, total: row.total,
         completionRate: summary.completionRate, delayed: summary.delayed, pending: summary.pending
       };
     }).sort((a,b) => a.name.localeCompare(b.name));
-    res.json({ weekKey, members });
+    res.json({ weekKey: period ? null : weekKey, from: req.query.from, to: req.query.to, members });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Inclusive from/to (YYYY-MM-DD) -> [from, toExclusive) Date window, or null when
+// either end is missing/invalid so callers fall back to their default view.
+function parsePeriod(q) {
+  if (!q || !q.from || !q.to) return null;
+  const from = new Date(q.from + 'T00:00:00');
+  const to = new Date(q.to + 'T00:00:00');
+  if (isNaN(from) || isNaN(to) || to < from) return null;
+  const toExclusive = new Date(to); toExclusive.setDate(toExclusive.getDate() + 1);
+  return { from, toExclusive };
+}
+
+// Whether `user` may look at `targetId`'s data: always themselves; otherwise only
+// manager level and above, and only someone inside a department they can see.
+async function canViewMember(user, targetId) {
+  if (targetId === user.id) return true;
+  const isExec = await hasOrgWideVisibility(user);
+  const isSenior = ['senior','manager'].includes(user.accessLevel);
+  if (!isExec && !isSenior && user.role !== 'admin') return false;
+  const target = await db.findOne({ _id: targetId });
+  if (!target) return false;
+  if (isExec) return true;
+  return (await getVisibleDepartments(user)).includes(target.department);
+}
+
+// Any task list over a period — mine by default, or (manager+) one specific
+// person's. Same period filter the Week/Month/Custom buttons drive on screen.
+app.get('/api/tasks/range', auth, async (req,res) => {
+  try {
+    const period = parsePeriod(req.query);
+    if (!period) return res.status(400).json({ error: 'from and to dates (YYYY-MM-DD) are required' });
+    const targetId = req.query.userId || req.user.id;
+    if (!(await canViewMember(req.user, targetId))) return res.status(403).json({ error: 'You can only view your own tasks or those of people in your department' });
+    const tasks = (await tasksDb.find({ ownerId: targetId }).sort({ createdAt: 1 }))
+      .filter(t => taskFilterDate(t) >= period.from && taskFilterDate(t) < period.toExclusive);
+    res.json({ userId: targetId, readOnly: targetId !== req.user.id, tasks: tasks.map(t => ({ ...t, id: t._id })), summary: aggregateTaskSummaries(tasks) });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Team efficiency ────────────────────────────────────────────────────────────
+// How reliably a team delivers: tasks finished within their planned week plus
+// reports submitted by their due day, pooled into one on-time rate per person and
+// for the whole team. Tasks still inside their week are "pending" and left out of
+// the rate (they haven't had the chance to be late yet); a report counts the day
+// it's handed in. Scoped like every other team view — own department only unless
+// the viewer can see more.
+app.get('/api/efficiency/team', auth, async (req,res) => {
+  try {
+    const isExec = await hasOrgWideVisibility(req.user);
+    const isSenior = ['senior','manager'].includes(req.user.accessLevel);
+    if (!isExec && !isSenior && req.user.role !== 'admin') return res.status(403).json({ error: 'Manager level or above required' });
+    const period = parsePeriod(req.query);
+    if (!period) return res.status(400).json({ error: 'from and to dates (YYYY-MM-DD) are required' });
+
+    const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
+    const teamUsers = (await db.find(visibleDepts ? { department: { $in: visibleDepts } } : {}, { password: 0 })).filter(u => u.active !== false);
+    const ids = teamUsers.map(u => u._id);
+
+    const tasks = (await tasksDb.find({ ownerId: { $in: ids } }))
+      .filter(t => taskFilterDate(t) >= period.from && taskFilterDate(t) < period.toExclusive);
+    const subs = (await submissionsDb.find({ submittedById: { $in: ids } }))
+      .filter(s => new Date(s.createdAt) >= period.from && new Date(s.createdAt) < period.toExclusive);
+
+    const blank = () => ({ taskOnTime: 0, taskDelayed: 0, taskPending: 0, reportOnTime: 0, reportLate: 0 });
+    const rows = {};
+    teamUsers.forEach(u => { rows[u._id] = { userId: u._id, name: u.name, department: u.department, role: u.role, ...blank() }; });
+
+    const tasksByOwner = {};
+    tasks.forEach(t => { (tasksByOwner[t.ownerId] = tasksByOwner[t.ownerId] || []).push(t); });
+    Object.entries(tasksByOwner).forEach(([ownerId, list]) => {
+      const sum = aggregateTaskSummaries(list);
+      rows[ownerId].taskOnTime = sum.doneOnTime; rows[ownerId].taskDelayed = sum.delayed; rows[ownerId].taskPending = sum.pending;
+    });
+
+    const lateReports = [];
+    subs.forEach(s => {
+      const row = rows[s.submittedById];
+      if (!row || !s.dueDateAtSubmission) return;
+      if (isSubmittedOnTime(s.dueDateAtSubmission, s.createdAt)) row.reportOnTime++;
+      else {
+        row.reportLate++;
+        lateReports.push({
+          name: row.name, title: s.scheduleTitle || 'Report', submittedAt: s.createdAt,
+          daysLate: workingDaysBetween(new Date(s.dueDateAtSubmission), new Date(s.createdAt)),
+          reason: s.lateReason || ''
+        });
+      }
+    });
+
+    const finish = r => {
+      const onTime = r.taskOnTime + r.reportOnTime;
+      const rated = onTime + r.taskDelayed + r.reportLate;
+      return {
+        ...r,
+        taskRate: (r.taskOnTime + r.taskDelayed) ? Math.round(r.taskOnTime / (r.taskOnTime + r.taskDelayed) * 100) : null,
+        reportRate: (r.reportOnTime + r.reportLate) ? Math.round(r.reportOnTime / (r.reportOnTime + r.reportLate) * 100) : null,
+        efficiency: rated ? Math.round(onTime / rated * 100) : null
+      };
+    };
+    const members = Object.values(rows).map(finish).sort((a,b) => (b.efficiency ?? -1) - (a.efficiency ?? -1) || a.name.localeCompare(b.name));
+
+    const sumRows = list => list.reduce((acc, r) => {
+      Object.keys(blank()).forEach(k => { acc[k] += r[k]; });
+      return acc;
+    }, blank());
+    const team = finish({ ...sumRows(members), name: 'Team overall' });
+    const byDept = {};
+    members.forEach(m => { (byDept[m.department || '—'] = byDept[m.department || '—'] || []).push(m); });
+    const departments = Object.entries(byDept).map(([department, list]) => finish({ department, memberCount: list.length, ...sumRows(list) }))
+      .sort((a,b) => a.department.localeCompare(b.department));
+
+    res.json({ from: req.query.from, to: req.query.to, team, departments, members, lateReports: lateReports.sort((a,b) => new Date(b.submittedAt) - new Date(a.submittedAt)).slice(0, 25) });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -2315,7 +2460,7 @@ app.get('/api/kpis/mine', auth, async (req,res) => {
     const reports = subs.map(s => {
       const createdAt = new Date(s.createdAt);
       const due = s.dueDateAtSubmission ? new Date(s.dueDateAtSubmission) : null;
-      const onTime = due ? createdAt.getTime() <= due.getTime() : null;
+      const onTime = due ? isSubmittedOnTime(due, createdAt) : null;
       return {
         id: s._id,
         title: s.scheduleTitle || 'Report',
