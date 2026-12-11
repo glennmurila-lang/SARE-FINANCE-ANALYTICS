@@ -1552,6 +1552,7 @@ async function canViewHistoryRecord(user, record) {
 // Same rule for a submitted report file/analysis.
 async function canViewSubmission(user, sub) {
   if (sub.submittedById === user.id) return true;
+  if (sub.delegatedToId === user.id) return true; // a review delegated to this person
   const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
   if (schedule && (schedule.reviewerIds||[]).includes(user.id)) return true;
   if (await hasOrgWideVisibility(user)) return true;
@@ -1786,6 +1787,7 @@ app.get('/api/submissions', auth, async (req,res) => {
     const grantedDepts = await getGrantedDepartments(req.user);
     const visible = allSubs.filter(s => {
       if (s.submittedById === req.user.id) return true; // own submissions
+      if (s.delegatedToId === req.user.id) return true; // review delegated to me
       const schedule = scheduleMap[s.scheduleId];
       if (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) return true;
       const dept = s.department || schedule?.department;
@@ -1884,7 +1886,7 @@ app.post('/api/submissions/:id/analyse', auth, async (req, res) => {
     if (!sub) return res.status(404).json({ error: 'Not found' });
     const isOwner = sub.submittedById === req.user.id;
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
-    const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
+    const isReviewer = (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) || sub.delegatedToId === req.user.id;
     const isExec = await hasOrgWideVisibility(req.user);
     let hasGrant = false;
     if (!isOwner && !isReviewer && !isExec) {
@@ -1920,7 +1922,7 @@ app.get('/api/submissions/:id', auth, async (req,res) => {
     const isOwner = sub.submittedById === req.user.id;
     if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
-      const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
+      const isReviewer = (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) || sub.delegatedToId === req.user.id;
       const isExec = await hasOrgWideVisibility(req.user);
       let hasGrant = false;
       if (!isReviewer && !isExec) {
@@ -1941,7 +1943,7 @@ app.get('/api/submissions/:id/analysis', auth, async (req,res) => {
     const isOwner = sub.submittedById === req.user.id;
     if (!isOwner) {
       const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
-      const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
+      const isReviewer = (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) || sub.delegatedToId === req.user.id;
       const isExec = await hasOrgWideVisibility(req.user);
       let hasGrant = false;
       if (!isReviewer && !isExec) {
@@ -1966,7 +1968,7 @@ app.put('/api/submissions/:id/status', auth, async (req,res) => {
     const sub = await submissionsDb.findOne({ _id: req.params.id });
     if (!sub) return res.status(404).json({ error: 'Not found' });
     const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
-    const isReviewer = schedule && (schedule.reviewerIds||[]).includes(req.user.id);
+    const isReviewer = (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) || sub.delegatedToId === req.user.id;
     const isExec = await hasOrgWideVisibility(req.user);
     let hasGrant = false;
     if (!isReviewer && !isExec) {
@@ -3054,6 +3056,186 @@ app.get('/api/tasks/team-load', auth, async (req,res) => {
       return { userId: u._id, name: u.name, department: u.department, byDay };
     }).sort((a,b) => a.name.localeCompare(b.name));
     res.json({ from, to, days, capacity: DAY_CAPACITY_HOURS, rows });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Review queue, review capacity and delegation ─────────────────────────────
+const isReviewerOf = (user, sub, schedule) => (schedule && (schedule.reviewerIds||[]).includes(user.id)) || sub.delegatedToId === user.id;
+function reviewFlags(sub) {
+  const ins = (sub.autoAnalysis && sub.autoAnalysis.insights) || [];
+  const critical = ins.filter(i => i.type === 'danger' || i.badge === 'Critical').length;
+  const warning = ins.filter(i => i.type === 'warning' || i.badge === 'Watch').length;
+  return { analysed: !!sub.autoAnalysis, critical, warning };
+}
+async function buildReviewQueue(user) {
+  const [subs, schedules] = await Promise.all([submissionsDb.find({}), schedulesDb.find({})]);
+  const sch = {}; schedules.forEach(x => { sch[x._id] = x; });
+  const now = Date.now();
+  const mine = subs.filter(s => (s.reviewStatus || 'submitted') !== 'closed' && isReviewerOf(user, s, sch[s.scheduleId]));
+  const items = mine.map(s => {
+    const f = reviewFlags(s);
+    const ageDays = Math.max(0, (now - new Date(s.createdAt).getTime()) / 86400000);
+    const firstTime = !subs.some(o => o._id !== s._id && o.scheduleId === s.scheduleId && o.submittedById === s.submittedById && new Date(o.createdAt) < new Date(s.createdAt));
+    const waiting = (s.reviewStatus === 'pending_info');
+    const reasons = [];
+    let score = 0;
+    if (s.isLate) { score += 30; reasons.push('Submitted late'); }
+    if (f.critical) { score += Math.min(40, 25 + 5 * (f.critical - 1)); reasons.push(`${f.critical} critical finding${f.critical===1?'':'s'} flagged by the AI`); }
+    if (f.warning) { score += 8; reasons.push(`${f.warning} item${f.warning===1?'':'s'} to watch`); }
+    if (firstTime) { score += 15; reasons.push('First report from this person on this schedule'); }
+    if (!f.analysed) { score += 5; reasons.push('Not analysed yet'); }
+    const ageScore = Math.min(24, Math.round(ageDays * 4)); score += ageScore;
+    if (ageDays >= 3) reasons.push(`Waiting ${Math.floor(ageDays)} days`);
+    let tier = 'normal';
+    if (waiting) tier = 'waiting';
+    else if (score >= 40) tier = 'priority';
+    else if (f.analysed && !f.critical && !s.isLate && !firstTime) tier = 'routine';
+    let mins = 12;
+    if (tier === 'routine') mins = 5;
+    else { if (f.critical) mins += 15; if (f.warning) mins += 5; if (firstTime) mins += 10; if (s.isLate) mins += 5; if (!f.analysed) mins += 5; if ((s.reportText || '').length > 20000) mins += 10; }
+    if (tier === 'waiting') mins = 0;
+    return { id: s._id, title: s.scheduleTitle || 'Report', submitter: s.submittedByName, department: s.department, filename: s.filename,
+      createdAt: s.createdAt, ageDays: Math.round(ageDays * 10) / 10, status: s.reviewStatus || 'submitted', isLate: !!s.isLate, lateReason: s.lateReason || '',
+      analysed: f.analysed, critical: f.critical, warning: f.warning, firstTime, score, tier, estMinutes: Math.min(60, mins), reasons,
+      delegatedToId: s.delegatedToId || null, delegatedToName: s.delegatedToName || null, delegatedByName: s.delegatedByName || null, delegatedToMe: s.delegatedToId === user.id,
+      delegationNote: s.delegationNote || '' };
+  }).sort((a, b) => (a.tier === 'waiting') - (b.tier === 'waiting') || b.score - a.score || new Date(a.createdAt) - new Date(b.createdAt));
+  return items;
+}
+// Free hours for review for the rest of this working week: 8h a day, minus the tasks already
+// planned on each day and (when an Outlook link is connected) the meetings.
+async function reviewCapacity(user, needMinutes, delegable) {
+  const nowMs = Date.now(), today = eatYmd(nowMs), hourNow = new Date(nowMs + 3*3600000).getUTCHours() + new Date(nowMs + 3*3600000).getUTCMinutes() / 60;
+  let d = today; let dow = new Date(d + 'T00:00:00Z').getUTCDay();
+  if (dow === 6) d = addDaysYmd(d, 2); else if (dow === 0) d = addDaysYmd(d, 1);
+  const days = []; let cur = d;
+  for (let i = 0; i < 7; i++) { if (!isWeekendYmd(cur)) days.push(cur); if (new Date(cur + 'T00:00:00Z').getUTCDay() === 5) break; cur = addDaysYmd(cur, 1); }
+  if (!days.length) days.push(d);
+  // Friday evening (or later) leaves nothing this week — look at next week instead.
+  if (days.length === 1 && days[0] === today && hourNow >= 17) { let n = addDaysYmd(today, 1); while (isWeekendYmd(n)) n = addDaysYmd(n, 1); days.length = 0; cur = n; for (let i = 0; i < 7; i++) { if (!isWeekendYmd(cur)) days.push(cur); if (new Date(cur + 'T00:00:00Z').getUTCDay() === 5) break; cur = addDaysYmd(cur, 1); } }
+  const tasks = (await tasksDb.find({ ownerId: user.id })).filter(t => t.plannedDate && days.includes(t.plannedDate) && t.status !== 'done');
+  let meetings = {}, calendarConnected = false;
+  try {
+    const cal = await calendarsDb.findOne({ userId: user.id });
+    if (cal) {
+      calendarConnected = true;
+      const fromMs = Date.parse(days[0] + 'T00:00:00Z') - 3*3600000, toMs = Date.parse(days[days.length-1] + 'T00:00:00Z') + 21*3600000;
+      expandEvents(await userCalendarEvents(user.id, cal.url), fromMs, toMs).forEach(e => { if (!e.allDay && !e.free) { const k = eatYmd(e.startMs); meetings[k] = (meetings[k] || 0) + (e.endMs - e.startMs) / 3600000; } });
+    }
+  } catch { /* an unreachable calendar must never block the queue */ }
+  const perDay = days.map(date => {
+    let base = DAY_CAPACITY_HOURS;
+    if (date === today) base = Math.min(DAY_CAPACITY_HOURS, Math.max(0, 17 - Math.max(8, hourNow)));
+    const planned = tasks.filter(t => t.plannedDate === date).reduce((a, t) => a + (Number(t.effortHours) || 0), 0);
+    const free = Math.max(0, base - planned - (meetings[date] || 0));
+    return { date, free: Math.round(free * 10) / 10, planned: Math.round(planned * 10) / 10, meetings: Math.round((meetings[date] || 0) * 10) / 10 };
+  });
+  // Only part of a person's free time realistically goes to reviewing; 60% keeps room for everything else.
+  const freeHours = Math.round(perDay.reduce((a, x) => a + x.free, 0) * 10) / 10;
+  const usable = Math.round(freeHours * 0.6 * 10) / 10;
+  const needHours = Math.round(needMinutes / 6) / 10;
+  let level = 'ok';
+  if (needHours > usable) level = 'over'; else if (needHours > usable * 0.75) level = 'tight';
+  let message = `${needHours}h of review waiting against about ${usable}h you can realistically give it this week.`;
+  let suggest = [];
+  if (level !== 'ok') {
+    let over = needHours - usable * (level === 'over' ? 1 : 0.75), got = 0;
+    for (const it of delegable.slice().sort((a,b) => b.estMinutes - a.estMinutes)) { if (got >= over) break; suggest.push(it.id); got += it.estMinutes / 60; }
+    message += suggest.length ? ` Delegate or close ${suggest.length} routine item${suggest.length===1?'':'s'} (about ${Math.round(got*10)/10}h) to fit.` : ' Consider delegating or moving other work.';
+  }
+  return { perDay, freeHours, usableHours: usable, needHours, level, message, suggestIds: suggest, calendarConnected };
+}
+app.get('/api/review/queue', auth, async (req,res) => {
+  try {
+    const items = await buildReviewQueue(req.user);
+    const mine = items.filter(i => !i.delegatedToId || i.delegatedToMe);       // work that is actually on my desk
+    const need = mine.filter(i => i.tier !== 'waiting').reduce((a, i) => a + i.estMinutes, 0);
+    const delegable = mine.filter(i => i.tier !== 'priority' && i.tier !== 'waiting' && !i.delegatedToMe);
+    const capacity = await reviewCapacity(req.user, need, delegable);
+    const delegatedOut = items.filter(i => i.delegatedToId && !i.delegatedToMe);
+    res.json({ items: mine, delegatedOut, capacity, canDelegate: isManagerLevel(req.user) });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+// Close a routine report on its summary alone — only if it is genuinely routine.
+app.post('/api/review/:id/close-on-summary', auth, async (req,res) => {
+  try {
+    const sub = await submissionsDb.findOne({ _id: req.params.id });
+    if (!sub) return res.status(404).json({ error: 'Not found' });
+    const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
+    if (!isReviewerOf(req.user, sub, schedule)) return res.status(403).json({ error: 'Only this report’s reviewer can close it' });
+    const queue = await buildReviewQueue(req.user);
+    const it = queue.find(i => i.id === sub._id);
+    if (!it || it.tier !== 'routine') return res.status(400).json({ error: 'This one needs a proper review: it is late, flagged, from a first-time submitter or has not been analysed yet.' });
+    await submissionsDb.update({ _id: sub._id }, { $set: { reviewStatus: 'closed', reviewNote: (req.body && req.body.note) || 'Closed on the AI summary (routine report).', reviewedBy: req.user.name, reviewedById: req.user.id, reviewedAt: new Date(), closedOnSummary: true } });
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+async function delegateTargetOk(user, targetId) {
+  const target = await db.findOne({ _id: targetId }, { password: 0 });
+  if (!target || target.active === false) return { error: 'That person is not available' };
+  if (target._id === user.id) return { error: 'Pick someone else' };
+  if (!(await hasOrgWideVisibility(user))) {
+    const depts = await getVisibleDepartments(user);
+    if (!depts.includes(target.department)) return { error: 'You can only delegate to someone in a department you manage' };
+  }
+  return { target };
+}
+app.put('/api/submissions/:id/delegate', auth, async (req,res) => {
+  try {
+    if (!isManagerLevel(req.user)) return res.status(403).json({ error: 'Only a manager or above can delegate a review' });
+    const sub = await submissionsDb.findOne({ _id: req.params.id });
+    if (!sub) return res.status(404).json({ error: 'Not found' });
+    const schedule = await schedulesDb.findOne({ _id: sub.scheduleId });
+    const isMyReview = (schedule && (schedule.reviewerIds||[]).includes(req.user.id)) || sub.delegatedById === req.user.id;
+    if (!isMyReview && !(await hasOrgWideVisibility(req.user))) return res.status(403).json({ error: 'You can only delegate reviews that are yours' });
+    const { target, error } = await delegateTargetOk(req.user, req.body && req.body.userId);
+    if (error) return res.status(400).json({ error });
+    if (target._id === sub.submittedById) return res.status(400).json({ error: 'A report cannot be reviewed by the person who submitted it' });
+    const note = String((req.body && req.body.note) || '').trim().slice(0, 300);
+    await submissionsDb.update({ _id: sub._id }, { $set: { delegatedToId: target._id, delegatedToName: target.name, delegatedById: req.user.id, delegatedByName: req.user.name, delegatedAt: new Date(), delegationNote: note } });
+    try { await sendEmail(target.email, `Review delegated to you: ${sub.scheduleTitle}`, emailBase(`<div class="greeting">A review has been delegated to you</div><p class="text">Hi ${target.name}, <strong>${req.user.name}</strong> asked you to review <strong>${sub.scheduleTitle}</strong> (submitted by ${sub.submittedByName}).${note ? ' Note: ' + note.replace(/</g,'&lt;') : ''}</p><a href="${APP_URL}" class="btn">Open Submissions →</a>`)); } catch {}
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/submissions/:id/delegate', auth, async (req,res) => {
+  try {
+    const sub = await submissionsDb.findOne({ _id: req.params.id });
+    if (!sub || !sub.delegatedToId) return res.status(404).json({ error: 'Not delegated' });
+    if (sub.delegatedById !== req.user.id && !(await hasOrgWideVisibility(req.user))) return res.status(403).json({ error: 'Only the person who delegated it can take it back' });
+    await submissionsDb.update({ _id: sub._id }, { $unset: { delegatedToId: true, delegatedToName: true, delegatedById: true, delegatedByName: true, delegatedAt: true, delegationNote: true } });
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+// Hand one of my tasks to someone in my department, onto one of THEIR core tasks.
+app.post('/api/tasks/:id/delegate', auth, async (req,res) => {
+  try {
+    if (!isManagerLevel(req.user)) return res.status(403).json({ error: 'Only a manager or above can delegate a task' });
+    const task = await tasksDb.findOne({ _id: req.params.id });
+    if (!task) return res.status(404).json({ error: 'Not found' });
+    if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only delegate your own tasks' });
+    if (task.status === 'done') return res.status(400).json({ error: 'A completed task cannot be delegated' });
+    const { userId, coreId, plannedDate, note } = req.body || {};
+    const { target, error } = await delegateTargetOk(req.user, userId);
+    if (error) return res.status(400).json({ error });
+    const core = coreId ? await coreTasksDb.findOne({ _id: coreId }) : null;
+    if (!core || core.ownerId !== target._id || core.completedAt) return res.status(400).json({ error: `Choose one of ${target.name}’s open core tasks to anchor it to` });
+    const day = plannedDate || task.plannedDate;
+    if (!day) return res.status(400).json({ error: 'Pick the day for this task' });
+    if (day < core.startDate || day > core.endDate) return res.status(400).json({ error: `Pick a day between ${core.startDate} and ${core.endDate} — that core task’s dates` });
+    if (isPastDay(day)) return res.status(400).json({ error: 'Pick today or a day ahead' });
+    const eff = Number(task.effortHours) || 0;
+    const used = await dayLoadHours(target._id, day);
+    if (eff && used + eff > DAY_CAPACITY_HOURS) return res.status(400).json({ error: `${target.name} already has ${used}h planned on ${day} — only ${Math.max(0, DAY_CAPACITY_HOURS - used)}h left, but this task needs ${eff}h. Pick another day.` });
+    await tasksDb.update({ _id: task._id }, { $set: { ownerId: target._id, ownerName: target.name, department: target.department, coreId: core._id, plannedDate: day, weekKey: weekKeyForDate(new Date(day + 'T00:00:00')), updatedAt: new Date(),
+      delegatedFrom: { id: req.user.id, name: req.user.name, at: new Date(), note: String(note || '').trim().slice(0, 300) }, assignedById: req.user.id, assignedByName: req.user.name } });
+    try { await sendEmail(target.email, `Task delegated to you: ${task.title}`, emailBase(`<div class="greeting">A task has been delegated to you</div><p class="text">Hi ${target.name}, <strong>${req.user.name}</strong> delegated <strong>${task.title}</strong> to you, planned for ${day}.${note ? ' Note: ' + String(note).replace(/</g,'&lt;') : ''}</p><a href="${APP_URL}" class="btn">Open Task Planner →</a>`)); } catch {}
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/delegations/mine', auth, async (req,res) => {
+  try {
+    const tasks = (await tasksDb.find({ 'delegatedFrom.id': req.user.id })).map(t => ({ id: t._id, title: t.title, status: t.status, ownerName: t.ownerName, plannedDate: t.plannedDate, priority: t.priority, effortHours: t.effortHours, at: t.delegatedFrom.at, note: t.delegatedFrom.note }));
+    res.json({ tasks });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
