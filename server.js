@@ -2357,6 +2357,19 @@ function cleanEffort(v) {
   return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n*4)/4, 200) : NaN;
 }
 
+// A working day holds at most 8 planned hours per person. Every task with an effort
+// estimate counts against the day it is planned on, whatever its status.
+const DAY_CAPACITY_HOURS = 8;
+async function dayLoadHours(ownerId, date, excludeId) {
+  const q = { ownerId, plannedDate: date };
+  const list = await tasksDb.find(q);
+  return list.filter(t => t._id !== excludeId).reduce((a, t) => a + (Number(t.effortHours) || 0), 0);
+}
+function capacityError(date, used, wanted) {
+  const left = Math.max(0, DAY_CAPACITY_HOURS - used);
+  return `${date} already has ${used}h planned out of ${DAY_CAPACITY_HOURS}h — only ${left}h left, but this task needs ${wanted}h. Shorten it, split it, or pick another day.`;
+}
+
 app.post('/api/tasks', auth, async (req,res) => {
   try {
     const { title, description, weekKey, status, plannedDate, ownerId, priority, impact, effortHours, coreId } = req.body || {};
@@ -2364,6 +2377,8 @@ app.post('/api/tasks', auth, async (req,res) => {
     if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Choose a priority: Urgent, Important or Good to do' });
     const effort = cleanEffort(effortHours);
     if (Number.isNaN(effort)) return res.status(400).json({ error: 'Effort must be a number of hours' });
+    if (!effort || effort <= 0) return res.status(400).json({ error: 'Estimate the effort in hours (0.25 to 8) so the day’s workload can be checked' });
+    if (effort > DAY_CAPACITY_HOURS) return res.status(400).json({ error: `A single task can’t be more than ${DAY_CAPACITY_HOURS}h — split it into smaller tasks` });
     const st = TASK_STATUSES.includes(status) ? status : 'todo';
 
     let ownerIdVal = req.user.id, ownerNameVal = req.user.name, ownerDeptVal = req.user.department;
@@ -2407,6 +2422,10 @@ app.post('/api/tasks', auth, async (req,res) => {
     }
     if (!plannedDateVal && weekKey && weekAlreadyEnded(weekKey)) {
       return res.status(400).json({ error: "That week is already over — plan the task for the current week or later." });
+    }
+    {
+      const used = await dayLoadHours(ownerIdVal, plannedDateVal);
+      if (plannedDateVal && used + effort > DAY_CAPACITY_HOURS) return res.status(400).json({ error: capacityError(plannedDateVal, used, effort) });
     }
     const derivedWeekKey = plannedDateVal
       ? weekKeyForDate(new Date(plannedDateVal + 'T00:00:00'))
@@ -2495,6 +2514,15 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
       update.weekKey = plannedDate ? weekKeyForDate(new Date(plannedDate + 'T00:00:00')) : (weekKey || task.weekKey);
     } else if (weekKey !== undefined) {
       update.weekKey = weekKey;
+    }
+    if (update.effortHours !== undefined || update.plannedDate !== undefined) {
+      const day = update.plannedDate !== undefined ? update.plannedDate : task.plannedDate;
+      const eff = update.effortHours !== undefined ? update.effortHours : task.effortHours;
+      if (update.effortHours !== undefined && (!eff || eff > DAY_CAPACITY_HOURS)) return res.status(400).json({ error: `Effort must be between 0.25 and ${DAY_CAPACITY_HOURS} hours` });
+      if (day && eff) {
+        const used = await dayLoadHours(task.ownerId, day, task._id);
+        if (used + eff > DAY_CAPACITY_HOURS) return res.status(400).json({ error: capacityError(day, used, eff) });
+      }
     }
     await tasksDb.update({ _id: req.params.id }, { $set: update });
     res.json({ success: true });
