@@ -1342,6 +1342,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             </div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <div style="display:flex;gap:4px">
+                <button class="btn-secondary" id="tasks-mode-all" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('all')">All tasks</button>
                 <button class="btn-secondary" id="tasks-mode-week" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('week')">Week</button>
                 <button class="btn-secondary" id="tasks-mode-month" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('month')">Month</button>
                 <button class="btn-secondary" id="tasks-mode-custom" style="width:auto;padding:5px 11px;font-size:11px" onclick="setTaskMode('custom')">Custom</button>
@@ -3797,7 +3798,7 @@ function updateAddTaskButtonState() {
   const btn = document.getElementById('add-task-btn');
   if (!btn) return;
   const viewingOther = !!taskViewUserId;
-  const locked = viewingOther || (taskPeriod.mode === 'week' && taskWeekIsLocked(taskWeekOffset));
+  const locked = viewingOther;
   btn.disabled = locked;
   btn.style.opacity = locked ? '0.5' : '1';
   btn.style.cursor = locked ? 'not-allowed' : 'pointer';
@@ -3934,13 +3935,13 @@ function shiftTaskWeek(delta) {
   if (tasksActiveTab === 'mine') loadMyTasksBoard(); else loadTeamTasksSummary();
 }
 
-const TASK_COLUMNS = [ ['todo','To Do','#6B7280'], ['in_progress','In Progress','#D97706'], ['done','Done','#16A34A'] ];
+const TASK_COLUMNS = [ ['todo','To Do','#6B7280'], ['in_progress','In Progress','#D97706'], ['done','Completed','#16A34A'] ];
 
 // ── Task list period filter (Week / Month / Custom) ────────────────────────────
 // Everyone can slice their own task list by week, month or any custom window;
 // managers can additionally switch the board to an individual team member
 // (read-only) and the Team tab honours the same period.
-let taskPeriod = { mode: 'week', monthOffset: 0 };
+let taskPeriod = { mode: 'all', monthOffset: 0 };
 let taskViewUserId = null;
 
 function monthRangeForOffset(off) {
@@ -3974,7 +3975,7 @@ function taskPeriodQuery() {
   return r ? `from=${r.from}&to=${r.to}` : 'week=' + encodeURIComponent(weekKeyForOffset(taskWeekOffset));
 }
 function syncTaskPeriodControls() {
-  ['week','month','custom'].forEach(m => document.getElementById('tasks-mode-'+m)?.classList.toggle('btn-primary', taskPeriod.mode === m));
+  ['all','week','month','custom'].forEach(m => document.getElementById('tasks-mode-'+m)?.classList.toggle('btn-primary', taskPeriod.mode === m));
   document.getElementById('tasks-week-controls').style.display = taskPeriod.mode === 'week' ? 'flex' : 'none';
   document.getElementById('tasks-month-controls').style.display = taskPeriod.mode === 'month' ? 'flex' : 'none';
   document.getElementById('tasks-custom-controls').style.display = taskPeriod.mode === 'custom' ? 'flex' : 'none';
@@ -4030,7 +4031,13 @@ async function loadMyTasksBoard() {
   try {
     const viewingOther = !!taskViewUserId;
     let tasks, summary = null;
-    if (taskPeriod.mode === 'week' && !viewingOther) {
+    if (taskPeriod.mode === 'all') {
+      const data = await api('/api/tasks/all' + (viewingOther ? '?userId=' + encodeURIComponent(taskViewUserId) : ''));
+      tasks = data.tasks;
+      const n = tasks.length, d = tasks.filter(t => t.status === 'done').length;
+      summary = null;
+      summaryEl.innerHTML = n ? `${n} task${n===1?'':'s'} · ${d} completed · ${Math.round(d/n*100)}% done` : '';
+    } else if (taskPeriod.mode === 'week' && !viewingOther) {
       tasks = await api('/api/tasks/mine?week=' + encodeURIComponent(weekKeyForOffset(taskWeekOffset)));
     } else {
       const r = currentTaskRange();
@@ -4038,7 +4045,7 @@ async function loadMyTasksBoard() {
       const data = await api(`/api/tasks/range?from=${r.from}&to=${r.to}` + (viewingOther ? '&userId=' + encodeURIComponent(taskViewUserId) : ''));
       tasks = data.tasks; summary = data.summary;
     }
-    summaryEl.innerHTML = summary
+    if (taskPeriod.mode !== 'all') summaryEl.innerHTML = summary
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
     renderPriorityBar(tasks);
@@ -4119,9 +4126,20 @@ async function moveTask(id, status) {
   try { await api('/api/tasks/'+id, 'PUT', { status }); loadMyTasksBoard(); }
   catch(e) { toast('⚠ '+e.message); }
 }
+// Deleting asks for a reason first (duplicate, added by mistake...) — it is kept on record
+// and shown to the manager when the delete needs approval.
+function askDeleteReason(what, title) {
+  const r = prompt('Delete ' + what + ' "' + title + '"?\n\nWhy are you deleting it? (e.g. duplicate)');
+  if (r === null) return null;
+  if (r.trim().length < 3) { toast('⚠ Please give a reason for deleting'); return null; }
+  return r.trim();
+}
 async function deleteTask(id) {
+  const t = (window._taskCache || {})[id];
+  const reason = askDeleteReason('the task', t ? t.title : '');
+  if (!reason) return;
   try {
-    const res = await api('/api/tasks/'+id, 'DELETE');
+    const res = await api('/api/tasks/'+id, 'DELETE', { reason });
     if (res.pending) toast(res.message||'Deletion requires manager approval — request sent.');
     else loadMyTasksBoard();
   }
@@ -4209,12 +4227,12 @@ function corePanelHtml(c){
       ${t.effortHours?`<span style="color:var(--gray-500);white-space:nowrap">${t.effortHours}h</span>`:''}
       <span style="color:${late?'#DC2626':'var(--gray-500)'};white-space:nowrap;font-weight:${late?700:400}">${t.plannedDate?fmtYmd(t.plannedDate):''}${late?' · late':''}</span></div>`;}).join('');
   return `<div style="margin-top:8px;background:var(--gray-50);border-radius:8px;padding:10px 12px">
-    <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:6px">Sprint task progress — ${p.done} of ${p.total} done</div>
+    <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:6px">Sprint progress — ${p.progressPct}% (${p.done} of ${p.total} tasks completed)</div>
     ${list.length?`<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--gray-200)">
       <div style="width:${pc('done')}%;background:#16A34A"></div><div style="width:${pc('in_progress')}%;background:#D97706"></div></div>
       <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:10.5px;color:var(--gray-600);margin:6px 0 4px">
         <span><b style="color:#16A34A">●</b> Done ${cnt.done}</span><span><b style="color:#D97706">●</b> In progress ${cnt.in_progress}</span><span><b style="color:#9CA3AF">●</b> To do ${cnt.todo}</span>
-        ${effort?`<span>⏱ ${effortDone}h of ${effort}h effort done</span>`:''}</div>${rows}`
+        ${effort?`<span>⏱ ${effortDone}h of ${effort}h effort done</span>`:''}</div><div style="font-size:10.5px;color:var(--gray-500)">The tasks themselves are in the board below, under To Do, In Progress and Completed.</div>`
     :'<div style="font-size:11.5px;color:var(--gray-500)">No sprint tasks yet — add the first one with “+ Add a task”.</div>'}</div>`;
 }
 async function openAddCore(){
@@ -4276,8 +4294,9 @@ async function completeCore(id,complete){
 }
 async function deleteCore(id){
   const c=(window._coreCache||{})[id];
-  if(!confirm('Delete the core task "'+(c?c.title:'')+'"? Its sprint tasks stay on your board as ordinary tasks.')) return;
-  try{ const res=await api('/api/core-tasks/'+id,'DELETE'); if(res.pending) toast(res.message||'Deletion requires manager approval — request sent.'); loadCoreTasks(); }
+  const reason=askDeleteReason('the core task',c?c.title:'');
+  if(!reason) return;
+  try{ const res=await api('/api/core-tasks/'+id,'DELETE',{reason}); if(res.pending) toast(res.message||'Deletion requires manager approval — request sent.'); loadCoreTasks(); }
   catch(e){ toast('⚠ '+e.message); }
 }
 
@@ -4648,6 +4667,7 @@ async function loadDeletionInbox() {
         <div>
           <div style="font-weight:600;font-size:12.5px;color:var(--navy)">${escapeHtml(r.requestedByName)} wants to delete this ${escapeHtml(r.entityLabel||r.entityType)}</div>
           <div style="font-size:11.5px;color:var(--gray-600)">${escapeHtml(r.label)}</div>
+          ${r.reason?`<div style="font-size:11.5px;color:#92400E;margin-top:2px">Reason: ${escapeHtml(r.reason)}</div>`:''}
         </div>
         <div style="display:flex;gap:6px">
           <button class="btn-secondary" style="width:auto;padding:5px 12px;font-size:11px" onclick="decideDeletionRequest('${r.id}','denied')">Deny</button>
