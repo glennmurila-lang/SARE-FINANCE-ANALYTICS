@@ -1947,12 +1947,21 @@ function doLogout(){TOKEN='';USER=null;localStorage.removeItem('sare_token');loc
 async function showApp(){
   document.getElementById('auth-screen').style.display='none';
   document.getElementById('app-screen').style.display='block';
+  // A session can outlive changes made on the server (role renamed, level changed, title set).
+  // Re-read the live profile so the screen is never driven by stale cached details.
+  try{
+    const live=await api('/api/users/me');
+    if(live&&live.id&&USER){
+      USER={...USER,name:live.name,role:live.role,jobRole:live.jobRole,department:live.department,accessLevel:live.accessLevel,title:live.title||null,org:live.org};
+      localStorage.setItem('sare_user',JSON.stringify(USER));
+    }
+  }catch(e){}
   await reloadChatThreadsForCurrentUser();
   updateLeaveUI();
   const initials=(USER?.name||'U').split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
   document.getElementById('sb-avatar').textContent=initials;
   document.getElementById('sb-name').textContent=USER?.name||'User';
-  document.getElementById('sb-role').textContent=(USER?.org||'')+(USER?.role?' · '+USER.role:'');
+  document.getElementById('sb-role').textContent=(USER?.org||'')+((USER?.jobRole||USER?.role)?' · '+(USER?.jobRole||USER.role):'');
   if(USER?.role==='admin') document.getElementById('admin-nav-section').style.display='block';
   initNavSections();
 
@@ -2055,7 +2064,7 @@ function gotoView(v, fromBack){
   document.getElementById('new-btn').style.display=(v!=='upload'&&analysisResult)?'flex':'none';
   document.getElementById('recalc-btn').style.display=(v==='swot'&&analysisResult)?'flex':'none';
   if(v==='trends'&&analysisResult&&!chartsBuilt)buildCharts();
-  if(v==='admin'&&USER?.role==='admin'){loadUsers();}
+  if(v==='admin'&&String(USER?.role||'').toLowerCase()==='admin'){loadUsers();}
   if(v==='dashboard')loadDashboard();
   if(v==='history')loadHistory();
   if(v==='chat')loadChatView();
@@ -2962,9 +2971,10 @@ async function loadUsers(){
     const filter=document.getElementById('filter-dept')?.value||'';
     const filtered=filter?users.filter(u=>u.department===filter):users;
     const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
+    if(!filtered.length){document.getElementById('users-tbody').innerHTML='<tr><td colspan="9" style="color:var(--gray-500);padding:16px">No users to show'+(filter?' in this department':'')+'.</td></tr>';loadDeptFilter();return;}
     document.getElementById('users-tbody').innerHTML=filtered.map(u=>`
       <tr>
-        <td><strong>${u.name}</strong></td>
+        <td><strong>${u.name}</strong>${(u.isAdmin||u.role==='admin')?' <span style="font-size:9px;font-weight:700;color:#1E40AF;background:#DBEAFE;border-radius:8px;padding:1px 6px">ADMIN</span>':''}</td>
         <td style="color:var(--gray-600);font-size:12px">${u.email}</td>
         <td><span class="role-pill rp-${(u.role||'').toLowerCase().replace(/\s+/g,'-')}">${u.role||'—'}</span></td>
         <td>${u.title ? `<strong style="font-size:12px;color:var(--navy)">${u.title}</strong>` : '<span style="font-size:11px;font-weight:700;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:2px 8px">⚠ Set title</span>'}</td>
@@ -2973,13 +2983,13 @@ async function loadUsers(){
         <td><span class="${u.active?'status-active':'status-inactive'}">${u.active?'● Active':'● Disabled'}</span>${u.onLeave?'<br><span style="font-size:10px;font-weight:700;color:#D97706">🌴 On leave</span>':''}</td>
         <td style="color:var(--gray-400);font-size:11px">${u.lastLogin?new Date(u.lastLogin).toLocaleDateString():'Never'}</td>
         <td>
-          <button class="tbl-btn" onclick="openEditUser('${u._id||u.id}','${u.name}','${u.email}','${u.role||''}','${u.department||''}','${u.accessLevel||'analyst'}','${u.org||''}',${u.active},${!!u.onLeave},'${u.title||''}')">Edit</button>
+          <button class="tbl-btn" onclick="openEditUser('${u._id||u.id}','${u.name}','${u.email}','${u.role||''}','${u.department||''}','${u.accessLevel||'analyst'}','${u.org||''}',${u.active},${!!u.onLeave},'${u.title||''}',${!!(u.isAdmin||u.role==='admin')})">Edit</button>
           <button class="tbl-btn red" onclick="toggleUser('${u._id||u.id}',${u.active},'${u.name}')">${u.active?'Disable':'Enable'}</button>
           <button class="tbl-btn red" onclick="deleteUser('${u._id||u.id}','${u.name}')">Delete</button>
         </td>
       </tr>`).join('');
     loadDeptFilter();
-  }catch(e){toast('Failed to load users: '+e.message);}
+  }catch(e){toast('Failed to load users: '+e.message);const tb=document.getElementById('users-tbody');if(tb)tb.innerHTML=`<tr><td colspan="9" style="color:var(--red);padding:16px">Couldn't load users: ${e.message}. <a href="#" onclick="loadUsers();return false">Try again</a></td></tr>`;}
 }
 
 async function openAddUser(){
@@ -3008,7 +3018,7 @@ async function openAddUser(){
         <option value="analyst" selected>Analyst — reports only</option>
       </select>
     </div>`;
-  document.getElementById('modal-body').innerHTML += `<div class="form-group" style="display:flex;align-items:center;gap:10px;background:#F0FDF9;padding:10px 12px;border-radius:8px;border:1px solid #A7F3D0"><input type="checkbox" id="m-sendemail" checked style="width:16px;height:16px;cursor:pointer"><label for="m-sendemail" style="font-size:13px;cursor:pointer;color:#065F46">Send welcome email with login details</label></div>`;
+  document.getElementById('modal-body').innerHTML += `<div class="form-group" style="display:flex;align-items:center;gap:10px;background:#EFF6FF;padding:10px 12px;border-radius:8px;border:1px solid #BFDBFE"><input type="checkbox" id="m-isadmin" style="width:16px;height:16px;cursor:pointer"><label for="m-isadmin" style="font-size:12px;cursor:pointer;color:#1E40AF"><strong>System administrator</strong> — can manage users, roles, titles and departments</label></div><div class="form-group" style="display:flex;align-items:center;gap:10px;background:#F0FDF9;padding:10px 12px;border-radius:8px;border:1px solid #A7F3D0"><input type="checkbox" id="m-sendemail" checked style="width:16px;height:16px;cursor:pointer"><label for="m-sendemail" style="font-size:13px;cursor:pointer;color:#065F46">Send welcome email with login details</label></div>`;
   document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddUser()">Add user</button>`;
   document.getElementById('modal-overlay').style.display='flex';
   syncAccessLevel();
@@ -3069,6 +3079,7 @@ async function submitAddUser(){
       password:document.getElementById('m-pass').value,
       role:(document.getElementById('m-role').value==='__new__'?'':document.getElementById('m-role').value),
       title:document.getElementById('m-title').value,
+      isAdmin:document.getElementById('m-isadmin')?.checked===true,
       department:document.getElementById('m-dept').value,
       accessLevel:document.getElementById('m-level').value,
       org:'SARE Analytics'
@@ -3077,7 +3088,7 @@ async function submitAddUser(){
   }catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
 
-async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,title){
+async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,title,isAdmin){
   const [depts,roles,titles]=await Promise.all([api('/api/departments'),api('/api/roles'),api('/api/titles')]);
   document.getElementById('modal-title').textContent='Edit user';
   document.getElementById('modal-sub').textContent='Update details, department, or role.';
@@ -3102,6 +3113,10 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,tit
         <option value="manager" ${level==='manager'?'selected':''}>Manager — own department</option>
         <option value="analyst" ${level==='analyst'?'selected':''}>Analyst — reports only</option>
       </select>
+    </div>
+    <div class="form-group" style="display:flex;align-items:flex-start;gap:10px;background:#EFF6FF;padding:10px 12px;border-radius:8px;border:1px solid #BFDBFE">
+      <input type="checkbox" id="m-isadmin" ${isAdmin?'checked':''} style="width:16px;height:16px;cursor:pointer;margin-top:2px">
+      <label for="m-isadmin" style="font-size:12px;cursor:pointer;color:#1E40AF"><strong>System administrator</strong> — can manage users, roles, titles and departments. This is separate from their role and title, so an administrator can also be a Manager, CFO, etc.</label>
     </div>
     <div class="form-group" style="display:flex;align-items:center;gap:10px;background:${onLeave?'#FFFBEB':'var(--gray-50)'};padding:10px 12px;border-radius:8px;border:1px solid ${onLeave?'#FDE68A':'var(--gray-200)'}">
       <input type="checkbox" id="m-onleave" ${onLeave?'checked':''} style="width:16px;height:16px;cursor:pointer">
@@ -3153,7 +3168,7 @@ async function resetAndSendPassword(id, email){
 
 async function submitEditUser(id,active){
   document.getElementById('modal-error').style.display='none';
-  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:(document.getElementById('m-role').value==='__new__'?undefined:document.getElementById('m-role').value),title:document.getElementById('m-title').value||undefined,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked};
+  const body={name:document.getElementById('m-name').value.trim(),email:document.getElementById('m-email').value.trim(),role:(document.getElementById('m-role').value==='__new__'?undefined:document.getElementById('m-role').value),title:document.getElementById('m-title').value||undefined,department:document.getElementById('m-dept').value,accessLevel:document.getElementById('m-level').value,org:'SARE Analytics',active,onLeave:document.getElementById('m-onleave').checked,isAdmin:document.getElementById('m-isadmin').checked};
   try{await api('/api/admin/users/'+id,'PUT',body);closeModal();loadUsers();toast('✅ User updated');}
   catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
@@ -5113,7 +5128,8 @@ async function loadProfile() {
       </div>
       <div class="card">
         ${row('Title (level)', escapeHtml(me.title||'Not set yet'))}
-        ${row('Role', escapeHtml(me.role||'—'))}
+        ${row('Role', escapeHtml(me.jobRole||me.role||'—'))}
+        ${me.role==='admin'?row('System administrator','Yes'):''}
         ${row('Access level', escapeHtml(levelLabel))}
         ${row('Department', escapeHtml(me.department||'—'))}
         ${row('Can see', me.visibility?.scope==='all' ? '<span style="color:#B45309">All departments</span>' : 'Own department only')}
