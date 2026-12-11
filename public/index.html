@@ -1377,7 +1377,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               </div>
               <div>
                 <div style="font-weight:700;color:var(--navy);margin-bottom:4px">2 · State the impact and value</div>
-                Every task must answer: <em>what does the company gain?</em> Money saved or earned, a risk avoided, time freed, a decision made possible. Use a number when you can.
+                Every <strong>core task</strong> must answer: <em>what does the company gain?</em> Its sprint tasks inherit it. Money saved or earned, a risk avoided, time freed, a decision made possible. Use a number when you can.
               </div>
               <div>
                 <div style="font-weight:700;color:var(--navy);margin-bottom:4px">3 · Be honest about the effort</div>
@@ -4308,11 +4308,10 @@ async function openAddTask(presetCoreId) {
   document.getElementById('modal-sub').textContent = presetCore ? ('Under core task: '+presetCore.title) : 'Every sprint task is anchored to a core task.';
   document.getElementById('modal-error').style.display = 'none';
   document.getElementById('modal-body').innerHTML = `
-    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Choose the <strong>core task</strong> this delivers, write the <strong>result</strong>, state its <strong>impact and value</strong>, estimate the <strong>effort</strong> and flag the <strong>priority</strong>.</div>
+    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Choose the <strong>core task</strong> this delivers, write the <strong>result</strong>, estimate the <strong>effort</strong> and flag the <strong>priority</strong>.</div>
     ${canAssign ? `<div class="form-group"><label class="form-label">Assign to</label><select class="form-select" id="task-owner" onchange="reloadCoresForOwner()"><option value="">Myself</option>${teamOptions}</select></div>` : ''}
     <div class="form-group"><label class="form-label">Core task <span style="color:var(--red)">*</span></label><select class="form-select" id="task-core" onchange="onTaskCoreChange()"></select><div id="task-core-note" style="font-size:10.5px;color:var(--gray-500);margin-top:3px"></div></div>
     <div class="form-group"><label class="form-label">Sprint task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
-    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="task-impact" type="text" placeholder="e.g. Avoids a KES 150k double-accrual; Finance closes on time"></div>
     <div style="display:flex;gap:10px">
       <div class="form-group" style="flex:1"><label class="form-label">Estimated effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" placeholder="e.g. 3"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
@@ -4364,7 +4363,6 @@ function openEditTask(id){
   document.getElementById('modal-sub').textContent=t.title;
   document.getElementById('modal-error').style.display='none';
   document.getElementById('modal-body').innerHTML=`
-    <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="task-impact" type="text" value="${escapeHtml(t.impact||'')}"></div>
     <div style="display:flex;gap:10px">
       <div class="form-group" style="flex:1"><label class="form-label">Effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" value="${t.effortHours??''}"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml(t.priority||'good_to_do')}</div>
@@ -4373,26 +4371,22 @@ function openEditTask(id){
   document.getElementById('modal-overlay').style.display='flex';
 }
 async function submitEditTask(id){
-  const impact=document.getElementById('task-impact').value.trim();
   const eff=document.getElementById('task-effort').value;
   const priority=document.getElementById('task-prio-picker').dataset.value;
   const err=m=>{document.getElementById('modal-error').textContent=m;document.getElementById('modal-error').style.display='block';};
-  if(impact.length<5) return err('Fill in the Impact and value');
   if(!priority) return err('Choose a priority flag');
-  try{ await api('/api/tasks/'+id,'PUT',{impact,priority,effortHours:eff===''?null:Number(eff)}); closeModal(); loadMyTasksBoard(); }
+  try{ await api('/api/tasks/'+id,'PUT',{priority,effortHours:eff===''?null:Number(eff)}); closeModal(); loadMyTasksBoard(); }
   catch(e){ err(e.message); }
 }
 
 async function submitAddTask() {
   const title = document.getElementById('task-title').value.trim();
   const description = document.getElementById('task-desc').value.trim();
-  const impact = document.getElementById('task-impact').value.trim();
   const effortHours = document.getElementById('task-effort').value;
   const priority = document.getElementById('task-prio-picker').dataset.value;
   const modalErr = m => { document.getElementById('modal-error').textContent = m; document.getElementById('modal-error').style.display = 'block'; };
   if (!title) return modalErr('Title is required');
   if (!document.getElementById('task-core')?.value) return modalErr('Choose the core task this sprint task belongs to');
-  if (impact.length < 5) return modalErr('Fill in the Impact and value — what result will this deliver for the company?');
   if (!priority) return modalErr('Choose a priority flag: Urgent, Important or Good to do');
   const status = document.getElementById('task-status').value;
   const plannedDate = document.getElementById('task-date')?.value || '';
@@ -4400,7 +4394,7 @@ async function submitAddTask() {
   const ownerId = ownerSel && ownerSel.value ? ownerSel.value : undefined;
   if (!title) { document.getElementById('modal-error').textContent = 'Title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   try {
-    const body = { title, description, status, priority, impact, weekKey: weekKeyForOffset(taskWeekOffset) };
+    const body = { title, description, status, priority, weekKey: weekKeyForOffset(taskWeekOffset) };
     body.coreId = document.getElementById('task-core').value;
     if (effortHours !== '') body.effortHours = Number(effortHours);
     if (plannedDate) body.plannedDate = plannedDate;
