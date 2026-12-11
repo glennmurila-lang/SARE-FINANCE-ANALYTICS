@@ -400,6 +400,17 @@ async function seed() {
       console.log(`Repaired miscased admin role for ${u.email}`);
     }
   }
+  // Admin flag migration + a recovery path. Anyone whose role is 'admin' becomes a
+  // flagged admin (so they can later hold a different job role and stay admin), and
+  // ADMIN_EMAILS (comma-separated env var) plus the default admin@sare.africa are
+  // always restored as active administrators — a way back in if someone's role was
+  // edited and they locked themselves out.
+  await db.update({ role:'admin' }, { $set:{ isAdmin:true } }, { multi:true });
+  const forceAdmins = ['admin@sare.africa', ...(process.env.ADMIN_EMAILS||'').split(',')].map(e=>e.trim().toLowerCase()).filter(Boolean);
+  for (const em of forceAdmins) {
+    const n = await db.update({ email:em, $or:[{ isAdmin:{ $ne:true } },{ active:false }] }, { $set:{ isAdmin:true, active:true } }, { multi:true });
+    if (n) console.log('Restored administrator access for ' + em);
+  }
 }
 seed();
 
@@ -420,6 +431,13 @@ app.use('/api/', rateLimit({ windowMs:15*60*1000, max:300 }));
 // own for up to a week. Re-reading the live user record on every request means a
 // change an admin makes takes effect on that person's very next click, not on
 // their next login.
+// "System administrator" is its own flag (isAdmin), independent of the person's job
+// role. Older accounts were admins purely because their role was the literal 'admin',
+// so that still counts. This way an admin can also be given any job role/title
+// (Manager, CFO...) without losing admin rights.
+const isAdminUser = u => !!u && (u.isAdmin === true || u.role === 'admin');
+const effectiveRole = u => isAdminUser(u) ? 'admin' : u.role;
+
 async function auth(req, res, next) {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error:'No token' });
@@ -433,7 +451,7 @@ async function auth(req, res, next) {
     if (liveUser.isConsultant && liveUser.contractEnd && String(liveUser.contractEnd).slice(0,10) < new Date(Date.now()+3*3600000).toISOString().slice(0,10)) return res.status(401).json({ error:'Your consultancy contract has ended — please contact your manager' });
     req.user = {
       id: liveUser._id, email: liveUser.email, name: liveUser.name,
-      role: liveUser.role, department: liveUser.department, accessLevel: liveUser.accessLevel,
+      role: effectiveRole(liveUser), jobRole: liveUser.role, department: liveUser.department, accessLevel: liveUser.accessLevel,
       org: liveUser.org
     };
     next();
@@ -491,7 +509,7 @@ function signUserToken(user) {
 // reports requests time-boxed access via /api/access-requests, approved by that
 // department's manager/senior or any executive — see getGrantedDepartments below.
 function isRealExec(user) {
-  return user.accessLevel === 'executive' && user.role !== 'admin';
+  return user.accessLevel === 'executive' && !isAdminUser(user);
 }
 function escapeRegex(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 // The Roles admin page lets an admin mark a role "👁 All depts" (canSeeAllDepts)
@@ -506,12 +524,12 @@ function escapeRegex(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 // *non-admin* role's reach.
 async function hasOrgWideVisibility(user) {
   if (isRealExec(user)) return true;
-  if (user.role === 'admin') return false;
+  if (isAdminUser(user)) return false;
   const roleDoc = await rolesDb.findOne({ name: { $regex: new RegExp(`^${escapeRegex(user.role || '')}$`, 'i') } });
   return !!(roleDoc && roleDoc.canSeeAllDepts === true);
 }
 async function getGrantedDepartments(user) {
-  if (user.role !== 'admin') return [];
+  if (!isAdminUser(user)) return [];
   const now = new Date();
   const grants = await accessRequestsDb.find({ requestedBy: user.id, status: 'approved', expiresAt: { $gt: now } });
   return grants.map(g => g.department);
@@ -527,7 +545,7 @@ async function getVisibleDepartments(user) {
 }
 
 function publicUser(user) {
-  return { id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, title:user.title||null, org:user.org, onLeave: !!user.onLeave };
+  return { id:user._id, name:user.name, email:user.email, role:effectiveRole(user), jobRole:user.role, department:user.department, accessLevel:user.accessLevel, title:user.title||null, org:user.org, onLeave: !!user.onLeave };
 }
 
 app.post('/api/auth/login', async (req,res) => {
@@ -673,7 +691,7 @@ app.post('/api/auth/register', async (req,res) => {
     if (existing) return res.status(409).json({ error:'Email already registered' });
     const user = await db.insert({ name, email:email.toLowerCase(), password:bcrypt.hashSync(password,10), role:'Analyst', title:'Junior', department:'Operations', accessLevel:'analyst', org:org||'SARE Analytics', active:true, createdAt:new Date() });
     const token = jwt.sign({ id:user._id, email:user.email, name:user.name, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org }, JWT_SECRET, { expiresIn:'7d' });
-    res.json({ token, user:{ id:user._id, name:user.name, email:user.email, role:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave } });
+    res.json({ token, user:{ id:user._id, name:user.name, email:user.email, role:effectiveRole(user), jobRole:user.role, department:user.department, accessLevel:user.accessLevel, org:user.org, onLeave: !!user.onLeave } });
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
@@ -696,7 +714,7 @@ app.get('/api/users/me', auth, async (req,res) => {
     else if (await hasOrgWideVisibility(user)) visibility = { scope: 'all', reason: `Your role "${user.role}" is set to "All depts" in Admin > Roles, which overrides the department limit of your access level.` };
     res.json({
       visibility,
-      id: user._id, name: user.name, email: user.email, role: user.role,
+      id: user._id, name: user.name, email: user.email, role: effectiveRole(user), jobRole: user.role,
       department: user.department, accessLevel: user.accessLevel, title: user.title || null, org: user.org,
       active: user.active !== false, onLeave: !!user.onLeave,
       createdAt: user.createdAt, lastLogin: user.lastLogin
@@ -940,7 +958,7 @@ app.get('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, password, role, title, department, org, sendWelcomeEmail } = req.body; const accessLevel = normLevel(req.body.accessLevel);
+    const { name, email, password, role, title, department, org, sendWelcomeEmail, isAdmin } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     if (!name||!email||!password) return res.status(400).json({ error:'Name, email, password required' });
     if (await db.findOne({ email:{ $regex:new RegExp(`^${email}$`,'i') } }))
       return res.status(409).json({ error:'Email already exists' });
@@ -954,7 +972,8 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
       role:normalizeRole(role)||'Analyst', department:department||'Operations',
       title: titleDoc ? titleDoc.name : null,
       accessLevel: titleDoc ? titleDoc.accessLevel : (accessLevel||(roleDoc?.accessLevel)||'analyst'),
-      org:org||'SARE Analytics', active:true, createdAt:new Date()
+      org:org||'SARE Analytics', active:true, createdAt:new Date(),
+      isAdmin: isAdmin === true || normalizeRole(role) === 'admin'
     });
     if (sendWelcomeEmail !== false) {
       await sendEmail(email, 'Welcome to the SARE Workflow Management System — your login details', welcomeEmail(name, email, password, role||'Analyst', department||'Operations'));
@@ -965,9 +984,22 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.put('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, role, title, department, org, active, password, onLeave } = req.body; const accessLevel = normLevel(req.body.accessLevel);
+    const { name, email, role, title, department, org, active, password, onLeave, isAdmin } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     const user = await db.findOne({ _id:req.params.id }, { password:0 });
     const update = { name, email:email?.toLowerCase(), role:normalizeRole(role), department, accessLevel, org, active };
+    // Admin rights follow the explicit switch, never the job role. An existing admin
+    // keeps them when their role is changed (e.g. to Manager) unless the switch is
+    // deliberately turned off — and you can't switch off your own, or the last admin's.
+    if (user) {
+      const wasAdmin = isAdminUser(user);
+      const wantAdmin = typeof isAdmin === 'boolean' ? isAdmin : (wasAdmin || normalizeRole(role) === 'admin');
+      if (wasAdmin && !wantAdmin) {
+        if (user._id === req.user.id) return res.status(400).json({ error:"You can't remove your own administrator access." });
+        const admins = (await db.find({})).filter(u => isAdminUser(u) && u.active !== false);
+        if (admins.length <= 1) return res.status(400).json({ error:'There must be at least one active administrator.' });
+      }
+      update.isAdmin = wantAdmin;
+    }
     if (title) {
       const titleDoc = await findTitle(title);
       if (!titleDoc) return res.status(400).json({ error:'Unknown title' });
