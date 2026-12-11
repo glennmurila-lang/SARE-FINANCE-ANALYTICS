@@ -42,6 +42,7 @@ const submissionsDb = Datastore.create({ filename: path.join(__dirname, 'data', 
 const accessRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'access_requests.db'), ...DS_OPTS });
 const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks.db'), ...DS_OPTS });
 const titlesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'titles.db'), ...DS_OPTS });
+const coreTasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'coretasks.db'), ...DS_OPTS });
 const deletionRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletion_requests.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
@@ -1316,9 +1317,10 @@ async function performEntityDeletion(entityType, entityId) {
   if (entityType === 'task') { await tasksDb.remove({ _id: entityId }); return; }
   if (entityType === 'history') { await historyDb.remove({ _id: entityId }); await notesDb.remove({ historyId: entityId }, { multi: true }); return; }
   if (entityType === 'schedule') { await schedulesDb.remove({ _id: entityId }); return; }
+  if (entityType === 'core_task') { await coreTasksDb.remove({ _id: entityId }); await tasksDb.update({ coreId: entityId }, { $unset:{ coreId:true } }, { multi:true }); return; }
   throw new Error('Unknown entity type: ' + entityType);
 }
-const DELETION_ENTITY_LABELS = { task: 'task', history: 'report', schedule: 'schedule' };
+const DELETION_ENTITY_LABELS = { core_task:'core task', task: 'task', history: 'report', schedule: 'schedule' };
 
 // The requester's own deletion requests, so they can see whether something
 // they tried to delete is still pending, was approved, or was denied.
@@ -2350,10 +2352,10 @@ function cleanEffort(v) {
 
 app.post('/api/tasks', auth, async (req,res) => {
   try {
-    const { title, description, weekKey, status, plannedDate, ownerId, priority, impact, effortHours } = req.body || {};
+    const { title, description, weekKey, status, plannedDate, ownerId, priority, impact, effortHours, coreId } = req.body || {};
     if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
     if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Choose a priority: Urgent, Important or Good to do' });
-    if (!impact || String(impact).trim().length < 5) return res.status(400).json({ error: 'Say how this task moves the company forward (the result it will deliver)' });
+    if (!impact || String(impact).trim().length < 5) return res.status(400).json({ error: 'Fill in the Impact and value — the result this task delivers for the company' });
     const effort = cleanEffort(effortHours);
     if (Number.isNaN(effort)) return res.status(400).json({ error: 'Effort must be a number of hours' });
     const st = TASK_STATUSES.includes(status) ? status : 'todo';
@@ -2377,6 +2379,17 @@ app.post('/api/tasks', auth, async (req,res) => {
       assignedById = req.user.id; assignedByName = req.user.name;
     }
 
+    // A secondary task belongs to a core task: same owner, and it must be planned on a
+    // day inside the core task's start–end window so the timeline stays honest.
+    let coreDoc = null;
+    if (coreId) {
+      coreDoc = await coreTasksDb.findOne({ _id: coreId });
+      if (!coreDoc) return res.status(404).json({ error: 'That core task was not found' });
+      if (coreDoc.ownerId !== ownerIdVal) return res.status(403).json({ error: 'A secondary task must belong to the same person as its core task' });
+      if (!plannedDate) return res.status(400).json({ error: 'Pick the day for this secondary task — it must fall within the core task’s dates' });
+      if (plannedDate < coreDoc.startDate || plannedDate > coreDoc.endDate)
+        return res.status(400).json({ error: `Pick a day between ${coreDoc.startDate} and ${coreDoc.endDate} — the core task’s dates` });
+    }
     const plannedDateVal = plannedDate || null;
     // Lock historical days: a new task can only be planned for today or later,
     // never backdated onto a day that's already gone (and, if no specific day
@@ -2397,6 +2410,7 @@ app.post('/api/tasks', auth, async (req,res) => {
       department: ownerDeptVal,
       title: title.trim(),
       description: description || '',
+      coreId: coreDoc ? coreDoc._id : undefined,
       priority,
       impact: String(impact).trim(),
       effortHours: effort,
@@ -2436,7 +2450,7 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
       update.priority = priority;
     }
     if (impact !== undefined) {
-      if (String(impact).trim().length < 5) return res.status(400).json({ error: 'Say how this task moves the company forward' });
+      if (String(impact).trim().length < 5) return res.status(400).json({ error: 'Fill in the Impact and value of this task' });
       update.impact = String(impact).trim();
     }
     if (effortHours !== undefined) {
@@ -2465,6 +2479,11 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
       // in the past (because time has simply moved on since it was planned)
       // can still have its status/title/description edited freely; it's only
       // re-dating one onto a past day that's blocked.
+      if (plannedDate && task.coreId) {
+        const core = await coreTasksDb.findOne({ _id: task.coreId });
+        if (core && (plannedDate < core.startDate || plannedDate > core.endDate))
+          return res.status(400).json({ error: `Pick a day between ${core.startDate} and ${core.endDate} — the core task’s dates` });
+      }
       if (plannedDate && plannedDate !== task.plannedDate && isPastDay(plannedDate)) {
         return res.status(400).json({ error: "You can't move a task onto a day that's already passed — pick today or a day ahead." });
       }
@@ -2579,6 +2598,134 @@ async function canViewMember(user, targetId) {
 
 // Any task list over a period — mine by default, or (manager+) one specific
 // person's. Same period filter the Week/Month/Custom buttons drive on screen.
+// ── Core tasks ─────────────────────────────────────────────────────────────
+// A core task is a bigger goal with a start and end date. Its secondary tasks are
+// ordinary planner tasks (so they still count in the weekly efficiency) linked by
+// coreId. Progress = secondary tasks done, judged against how much of the timeline
+// has elapsed, and flagged: on track / at risk / behind / overdue.
+const DAY_MS = 86400000;
+const dayNum = ymd => Math.floor(Date.parse(ymd + 'T00:00:00Z') / DAY_MS);
+const isYmd = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z'));
+
+function describeCore(core, secondaries) {
+  const today = eatDayKey(new Date());
+  const total = secondaries.length;
+  const done = secondaries.filter(t => t.status === 'done').length;
+  const inProgress = secondaries.filter(t => t.status === 'in_progress').length;
+  const span = Math.max(1, dayNum(core.endDate) - dayNum(core.startDate) + 1);
+  const elapsedDays = Math.min(span, Math.max(0, dayNum(today) - dayNum(core.startDate) + 1));
+  const timePct = Math.round(elapsedDays / span * 100);
+  const progressPct = core.completedAt ? 100 : (total ? Math.round(done / total * 100) : 0);
+  const daysLeft = dayNum(core.endDate) - dayNum(today);
+  let state, message;
+  if (core.completedAt) { state = 'complete'; message = 'Completed ' + eatDayKey(core.completedAt) + '.'; }
+  else if (today < core.startDate) { state = 'not_started'; message = `Starts in ${dayNum(core.startDate) - dayNum(today)} day(s).`; }
+  else if (today > core.endDate) { state = 'overdue'; message = `Past its end date by ${-daysLeft} day(s) and not marked complete.`; }
+  else if (total === 0) {
+    if (timePct >= 10) { state = 'at_risk'; message = `${timePct}% of the time has passed and no secondary tasks are planned yet.`; }
+    else { state = 'on_track'; message = 'Plan the secondary tasks that will deliver this.'; }
+  } else {
+    const gap = timePct - progressPct;
+    if (gap <= 10) { state = 'on_track'; message = `${progressPct}% done with ${timePct}% of the time used — on track.`; }
+    else if (gap <= 30) { state = 'at_risk'; message = `${progressPct}% done but ${timePct}% of the time has gone — at risk.`; }
+    else { state = 'behind'; message = `Only ${progressPct}% done with ${timePct}% of the time gone — behind.`; }
+  }
+  return { state, message, timePct, progressPct, total, done, inProgress, daysLeft,
+           readyToComplete: !core.completedAt && total > 0 && done === total };
+}
+
+async function listCoreTasks(ownerId) {
+  const cores = await coreTasksDb.find({ ownerId });
+  const out = [];
+  for (const c of cores) {
+    const secs = await tasksDb.find({ coreId: c._id });
+    out.push({ ...c, id: c._id, ...{ progress: describeCore(c, secs) },
+      secondaries: secs.sort((a,b) => String(a.plannedDate||'').localeCompare(String(b.plannedDate||''))).map(t => ({ id:t._id, title:t.title, status:t.status, plannedDate:t.plannedDate, priority:t.priority, effortHours:t.effortHours, impact:t.impact })) });
+  }
+  return out.sort((a,b) => (a.completedAt?1:0) - (b.completedAt?1:0) || String(a.endDate).localeCompare(String(b.endDate)));
+}
+
+app.get('/api/core-tasks', auth, async (req,res) => {
+  try {
+    let ownerId = req.user.id;
+    if (req.query.userId && req.query.userId !== req.user.id) {
+      if (!(await canViewMember(req.user, req.query.userId))) return res.status(403).json({ error:'You can only view people in your own department' });
+      ownerId = req.query.userId;
+    }
+    res.json(await listCoreTasks(ownerId));
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.post('/api/core-tasks', auth, async (req,res) => {
+  try {
+    const { title, impact, priority, startDate, endDate, ownerId } = req.body || {};
+    if (!title || !String(title).trim()) return res.status(400).json({ error:'Give the core task a title' });
+    if (!impact || String(impact).trim().length < 5) return res.status(400).json({ error:'Fill in the Impact and value of this core task' });
+    if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error:'Choose a priority: Urgent, Important or Good to do' });
+    if (!isYmd(startDate) || !isYmd(endDate)) return res.status(400).json({ error:'Set a start date and an end date' });
+    if (endDate < startDate) return res.status(400).json({ error:'The end date must be on or after the start date' });
+    if (endDate < eatDayKey(new Date())) return res.status(400).json({ error:'The end date has already passed — pick a date ahead' });
+    let owner = { id:req.user.id, name:req.user.name, department:req.user.department }, assignedById = null, assignedByName = null;
+    if (ownerId && ownerId !== req.user.id) {
+      const isExec = await hasOrgWideVisibility(req.user);
+      const isMgr = ['senior','manager'].includes(req.user.accessLevel) || req.user.role === 'admin';
+      if (!isExec && !isMgr) return res.status(403).json({ error:'Only a manager (or above) can set a core task for someone else' });
+      const target = await db.findOne({ _id:ownerId }, { password:0 });
+      if (!target) return res.status(404).json({ error:'That person was not found' });
+      if (!isExec && !(await getVisibleDepartments(req.user)).includes(target.department))
+        return res.status(403).json({ error:'You can only set core tasks for people in a department you can see' });
+      owner = { id:target._id, name:target.name, department:target.department };
+      assignedById = req.user.id; assignedByName = req.user.name;
+    }
+    const saved = await coreTasksDb.insert({
+      title:String(title).trim(), impact:String(impact).trim(), priority, startDate, endDate,
+      ownerId:owner.id, ownerName:owner.name, department:owner.department,
+      assignedById, assignedByName, completedAt:null, createdAt:new Date(), updatedAt:new Date()
+    });
+    res.json({ ...saved, id:saved._id });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.put('/api/core-tasks/:id', auth, async (req,res) => {
+  try {
+    const core = await coreTasksDb.findOne({ _id:req.params.id });
+    if (!core) return res.status(404).json({ error:'Not found' });
+    if (core.ownerId !== req.user.id) return res.status(403).json({ error:'You can only edit your own core tasks' });
+    const { title, impact, priority, startDate, endDate, complete } = req.body || {};
+    const u = { updatedAt:new Date() };
+    if (title !== undefined) { if (!String(title).trim()) return res.status(400).json({ error:'Title cannot be empty' }); u.title = String(title).trim(); }
+    if (impact !== undefined) { if (String(impact).trim().length < 5) return res.status(400).json({ error:'Fill in the Impact and value of this core task' }); u.impact = String(impact).trim(); }
+    if (priority !== undefined) { if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error:'Invalid priority' }); u.priority = priority; }
+    const s = startDate !== undefined ? startDate : core.startDate, e = endDate !== undefined ? endDate : core.endDate;
+    if (startDate !== undefined || endDate !== undefined) {
+      if (!isYmd(s) || !isYmd(e)) return res.status(400).json({ error:'Set a start date and an end date' });
+      if (e < s) return res.status(400).json({ error:'The end date must be on or after the start date' });
+      u.startDate = s; u.endDate = e;
+    }
+    if (complete === true && !core.completedAt) u.completedAt = new Date();
+    if (complete === false) u.completedAt = null;
+    await coreTasksDb.update({ _id:core._id }, { $set:u });
+    res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+app.delete('/api/core-tasks/:id', auth, async (req,res) => {
+  try {
+    const core = await coreTasksDb.findOne({ _id:req.params.id });
+    if (!core) return res.status(404).json({ error:'Not found' });
+    if (core.ownerId !== req.user.id) return res.status(403).json({ error:'You can only delete your own core tasks' });
+    if (!canDeleteDirectly(req.user)) {
+      const existing = await deletionRequestsDb.findOne({ entityType:'core_task', entityId:core._id, status:'pending' });
+      if (existing) return res.json({ success:true, pending:true, message:'A deletion request for this core task is already awaiting manager approval.' });
+      await requestDeletion({ entityType:'core_task', entityId:core._id, label:core.title, department:core.department, user:req.user });
+      return res.json({ success:true, pending:true, message:'Deletion requires manager approval — a request has been sent.' });
+    }
+    await performEntityDeletion('core_task', core._id);
+    res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
+});
+
+
 app.get('/api/tasks/range', auth, async (req,res) => {
   try {
     const period = parsePeriod(req.query);
