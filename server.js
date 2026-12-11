@@ -2747,6 +2747,39 @@ app.get('/api/tasks/all', auth, async (req,res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
+// Performance record + outlook, by week or by month: the last six periods (what was
+// planned, finished on time, delayed, still pending) and the next four (what is
+// already scheduled, how many hours, how many urgent, which core tasks fall due).
+app.get('/api/tasks/outlook', auth, async (req,res) => {
+  try {
+    const gran = req.query.granularity === 'month' ? 'month' : 'week';
+    const targetId = req.query.userId || req.user.id;
+    if (!(await canViewMember(req.user, targetId))) return res.status(403).json({ error: 'You can only view your own tasks or those of people in your department' });
+    const tasks = await tasksDb.find({ ownerId: targetId });
+    const cores = await coreTasksDb.find({ ownerId: targetId });
+    const ymd = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    const startOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); if (gran === 'month') x.setDate(1); else x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+    const step = (d, n) => { const x = new Date(d); if (gran === 'month') x.setMonth(x.getMonth() + n); else x.setDate(x.getDate() + 7 * n); return x; };
+    const label = d => gran === 'month' ? d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : 'Wk of ' + d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    const now = new Date(), cur = startOf(now);
+    const bucket = (from) => {
+      const to = step(from, 1);
+      const inB = tasks.filter(t => { const f = taskFilterDate(t); return f >= from && f < to; });
+      const s = aggregateTaskSummaries(inB);
+      const open = inB.filter(t => t.status !== 'done');
+      const f = ymd(from), tt = ymd(to);
+      return { label: label(from), from: f, current: from.getTime() === cur.getTime(), planned: s.planned, doneOnTime: s.doneOnTime, delayed: s.delayed, pending: s.pending, completionRate: s.completionRate,
+        completed: inB.filter(t => t.status === 'done').length, open: open.length, urgent: open.filter(t => t.priority === 'urgent').length,
+        hours: Math.round(open.reduce((a,t) => a + (Number(t.effortHours) || 0), 0) * 100) / 100,
+        coresDue: cores.filter(c => !c.completedAt && c.endDate >= f && c.endDate < tt).map(c => c.title) };
+    };
+    const record = [], outlook = [];
+    for (let i = -5; i <= 0; i++) record.push(bucket(step(cur, i)));
+    for (let i = 1; i <= 4; i++) outlook.push(bucket(step(cur, i)));
+    res.json({ granularity: gran, record, outlook });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/tasks/range', auth, async (req,res) => {
   try {
     const period = parsePeriod(req.query);
