@@ -879,8 +879,27 @@ app.post('/api/roles', auth, adminOnly, async (req,res) => {
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.put('/api/roles/:id', auth, adminOnly, async (req,res) => {
-  try { await rolesDb.update({ _id:req.params.id }, { $set:{ name:req.body.name, accessLevel:normLevel(req.body.accessLevel), canSeeAllDepts:req.body.canSeeAllDepts, description:req.body.description } }); res.json({ success:true }); }
-  catch(e) { res.status(500).json({ error:e.message }); }
+  try {
+    const role = await rolesDb.findOne({ _id:req.params.id });
+    if (!role) return res.status(404).json({ error:'Role not found' });
+    const b = req.body || {};
+    const set = {};
+    if (typeof b.name === 'string' && b.name.trim() && b.name.trim() !== role.name) {
+      const newName = b.name.trim();
+      const clash = await rolesDb.findOne({ name:{ $regex:new RegExp('^'+escapeRegex(newName)+'$','i') } });
+      if (clash && clash._id !== role._id) return res.status(409).json({ error:'A role with that name already exists' });
+      set.name = newName;
+    }
+    if (b.accessLevel !== undefined) set.accessLevel = normLevel(b.accessLevel);
+    if (typeof b.canSeeAllDepts === 'boolean') set.canSeeAllDepts = b.canSeeAllDepts;
+    if (typeof b.description === 'string') set.description = b.description;
+    // Inactive roles stay on the people who already have them but can't be given to anyone new.
+    if (typeof b.active === 'boolean') set.active = b.active;
+    await rolesDb.update({ _id:role._id }, { $set:set });
+    // A rename must follow the people who hold the role, otherwise they'd be left on a role that no longer exists.
+    if (set.name) await db.update({ role:role.name }, { $set:{ role:set.name } }, { multi:true });
+    res.json({ success:true });
+  } catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.delete('/api/roles/:id', auth, adminOnly, async (req,res) => {
   try {
