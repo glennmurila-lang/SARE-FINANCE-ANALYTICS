@@ -2340,10 +2340,22 @@ function currentWeekKey() {
 // on a team member's board, so planning work can be assigned rather than only
 // self-added. A specific plannedDate pins the task to one day and its week is
 // derived from it; without one it falls back to an explicit weekKey or "this week".
+// Priority flags: urgent = red, important = orange, good_to_do = green.
+const TASK_PRIORITIES = ['urgent','important','good_to_do'];
+function cleanEffort(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n*4)/4, 200) : NaN;
+}
+
 app.post('/api/tasks', auth, async (req,res) => {
   try {
-    const { title, description, weekKey, status, plannedDate, ownerId } = req.body || {};
+    const { title, description, weekKey, status, plannedDate, ownerId, priority, impact, effortHours } = req.body || {};
     if (!title || !title.trim()) return res.status(400).json({ error: 'Title is required' });
+    if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Choose a priority: Urgent, Important or Good to do' });
+    if (!impact || String(impact).trim().length < 5) return res.status(400).json({ error: 'Say how this task moves the company forward (the result it will deliver)' });
+    const effort = cleanEffort(effortHours);
+    if (Number.isNaN(effort)) return res.status(400).json({ error: 'Effort must be a number of hours' });
     const st = TASK_STATUSES.includes(status) ? status : 'todo';
 
     let ownerIdVal = req.user.id, ownerNameVal = req.user.name, ownerDeptVal = req.user.department;
@@ -2385,6 +2397,9 @@ app.post('/api/tasks', auth, async (req,res) => {
       department: ownerDeptVal,
       title: title.trim(),
       description: description || '',
+      priority,
+      impact: String(impact).trim(),
+      effortHours: effort,
       plannedDate: plannedDateVal,
       weekKey: derivedWeekKey,
       status: st,
@@ -2414,8 +2429,21 @@ app.put('/api/tasks/:id', auth, async (req,res) => {
     const task = await tasksDb.findOne({ _id: req.params.id });
     if (!task) return res.status(404).json({ error: 'Not found' });
     if (task.ownerId !== req.user.id) return res.status(403).json({ error: 'You can only edit your own tasks' });
-    const { title, description, status, weekKey, plannedDate } = req.body || {};
+    const { title, description, status, weekKey, plannedDate, priority, impact, effortHours } = req.body || {};
     const update = { updatedAt: new Date() };
+    if (priority !== undefined) {
+      if (!TASK_PRIORITIES.includes(priority)) return res.status(400).json({ error: 'Invalid priority' });
+      update.priority = priority;
+    }
+    if (impact !== undefined) {
+      if (String(impact).trim().length < 5) return res.status(400).json({ error: 'Say how this task moves the company forward' });
+      update.impact = String(impact).trim();
+    }
+    if (effortHours !== undefined) {
+      const e = cleanEffort(effortHours);
+      if (Number.isNaN(e)) return res.status(400).json({ error: 'Effort must be a number of hours' });
+      update.effortHours = e;
+    }
     if (title !== undefined) {
       if (!title.trim()) return res.status(400).json({ error: 'Title cannot be empty' });
       update.title = title.trim();
