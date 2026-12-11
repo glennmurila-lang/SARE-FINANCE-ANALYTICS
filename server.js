@@ -859,7 +859,7 @@ app.post('/api/roles', auth, adminOnly, async (req,res) => {
   try {
     const { name, accessLevel, canSeeAllDepts, description } = req.body;
     if (!name) return res.status(400).json({ error:'Role name required' });
-    if (await rolesDb.findOne({ name:{ $regex:new RegExp(`^${name}$`,'i') } }))
+    if (await rolesDb.findOne({ name:{ $regex:new RegExp(`^${escapeRegex(name)}$`,'i') } }))
       return res.status(409).json({ error:'Role already exists' });
     res.json(await rolesDb.insert({ name, accessLevel:accessLevel||'analyst', canSeeAllDepts:!!canSeeAllDepts, description:description||'', createdAt:new Date() }));
   } catch(e) { res.status(500).json({ error:e.message }); }
