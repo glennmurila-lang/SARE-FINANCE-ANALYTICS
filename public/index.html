@@ -1123,8 +1123,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div style="font-size:12px;font-weight:700;color:#065F46;margin-bottom:6px">Access levels explained</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;color:#065F46">
               <div><strong>Executive</strong> — sees all departments, all data</div>
-              <div><strong>Senior</strong> — own department, full detail</div>
-              <div><strong>Manager</strong> — own department, summary view</div>
+              <div><strong>Manager</strong> — own department, sees and manages their team</div>
               <div><strong>Analyst</strong> — own department, reports only</div>
             </div>
           </div>
@@ -1970,7 +1969,7 @@ async function showApp(){
   const managerAllowedRoles = ['admin','cfo','ceo','executive','manager','department head','senior manager','board member'];
   const userRoleLower = (USER?.role||'').toLowerCase();
   const userAccessLevel = (USER?.accessLevel||'').toLowerCase();
-  const canSeeManagerFeatures = managerAllowedRoles.includes(userRoleLower) || userAccessLevel === 'executive' || userAccessLevel === 'senior' || userAccessLevel === 'manager';
+  const canSeeManagerFeatures = managerAllowedRoles.includes(userRoleLower) || userAccessLevel === 'executive' || userAccessLevel === 'manager';
   window._canSeeManagerFeatures = canSeeManagerFeatures;
   const kpisNav = document.getElementById('nav-kpis');
   if (kpisNav) kpisNav.style.display = canSeeManagerFeatures ? 'flex' : 'none';
@@ -2962,7 +2961,7 @@ async function loadUsers(){
     const users=await api('/api/admin/users');
     const filter=document.getElementById('filter-dept')?.value||'';
     const filtered=filter?users.filter(u=>u.department===filter):users;
-    const alClass={executive:'al-executive',senior:'al-senior',manager:'al-manager',analyst:'al-analyst'};
+    const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
     document.getElementById('users-tbody').innerHTML=filtered.map(u=>`
       <tr>
         <td><strong>${u.name}</strong></td>
@@ -3005,8 +3004,7 @@ async function openAddUser(){
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
         <option value="executive">Executive — all departments</option>
-        <option value="senior">Senior — own department full</option>
-        <option value="manager">Manager — own department summary</option>
+        <option value="manager">Manager — own department</option>
         <option value="analyst" selected>Analyst — reports only</option>
       </select>
     </div>`;
@@ -3101,8 +3099,7 @@ async function openEditUser(id,name,email,role,dept,level,org,active,onLeave,tit
     <div class="form-group"><label class="form-label">Access granted by the title</label>
       <select class="form-select" id="m-level" disabled>
         <option value="executive" ${level==='executive'?'selected':''}>Executive — all departments</option>
-        <option value="senior" ${level==='senior'?'selected':''}>Senior — own department full</option>
-        <option value="manager" ${level==='manager'?'selected':''}>Manager — own department summary</option>
+        <option value="manager" ${level==='manager'?'selected':''}>Manager — own department</option>
         <option value="analyst" ${level==='analyst'?'selected':''}>Analyst — reports only</option>
       </select>
     </div>
@@ -3254,13 +3251,13 @@ async function deleteDept(id,name){
 }
 
 // ── ROLES ─────────────────────────────────────────────────────────────────────
-const TITLE_ACCESS_LABELS={executive:'Executive — all departments',senior:'Senior — own department, full detail',manager:'Manager — own department, summary',analyst:'Analyst — own department, reports only'};
+const TITLE_ACCESS_LABELS={executive:'Executive — all departments',manager:'Manager — own department',analyst:'Analyst — own department, reports only'};
 async function loadTitles(){
   try{
     const [titles,users]=await Promise.all([api('/api/titles'),api('/api/admin/users')]);
     const count={};users.forEach(u=>{if(u.title)count[u.title]=(count[u.title]||0)+1;});
     const unset=users.filter(u=>!u.title).length;
-    const alClass={executive:'al-executive',senior:'al-senior',manager:'al-manager',analyst:'al-analyst'};
+    const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
     document.getElementById('titles-tbody').innerHTML=titles.map(t=>`
       <tr>
         <td><strong>${t.name}</strong></td>
@@ -3315,7 +3312,7 @@ async function loadRoles(){
     const [roles,users]=await Promise.all([api('/api/roles'),api('/api/admin/users')]);
     const countMap={};
     users.forEach(u=>{countMap[u.role]=(countMap[u.role]||0)+1;});
-    const alClass={executive:'al-executive',senior:'al-senior',manager:'al-manager',analyst:'al-analyst'};
+    const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
     document.getElementById('roles-tbody').innerHTML=roles.map(r=>`
       <tr>
         <td><strong>${r.name}</strong></td>
@@ -3341,8 +3338,7 @@ function openAddRole(){
     <div class="form-group" style="display:none"><label class="form-label">Access level</label>
       <select class="form-select" id="m-rlevel">
         <option value="executive">Executive — sees ALL departments</option>
-        <option value="senior">Senior — own department, full detail</option>
-        <option value="manager" selected>Manager — own department, summary</option>
+        <option value="manager" selected>Manager — own department</option>
         <option value="analyst">Analyst — own department, reports only</option>
       </select>
     </div>
@@ -3372,8 +3368,7 @@ function openEditRole(id,name,level,allsee,desc){
     <div class="form-group" style="display:none"><label class="form-label">Access level</label>
       <select class="form-select" id="m-rlevel">
         <option value="executive" ${level==='executive'?'selected':''}>Executive — sees ALL departments</option>
-        <option value="senior" ${level==='senior'?'selected':''}>Senior — own department, full detail</option>
-        <option value="manager" ${level==='manager'?'selected':''}>Manager — own department, summary</option>
+        <option value="manager" ${level==='manager'?'selected':''}>Manager — own department</option>
         <option value="analyst" ${level==='analyst'?'selected':''}>Analyst — own department, reports only</option>
       </select>
     </div>
@@ -3400,8 +3395,8 @@ async function deleteRole(id,name){
 async function loadAccessMap(){
   try{
     const [roles,depts]=await Promise.all([api('/api/roles'),api('/api/departments')]);
-    const alClass={executive:'al-executive',senior:'al-senior',manager:'al-manager',analyst:'al-analyst'};
-    const alLabel={executive:'All departments',senior:'Own dept — full',manager:'Own dept — summary',analyst:'Own dept — reports'};
+    const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
+    const alLabel={executive:'All departments',manager:'Own dept — team',analyst:'Own dept — reports'};
     document.getElementById('access-map').innerHTML=`
       <div style="font-size:11px;color:var(--gray-400);margin-bottom:12px">Shows what each role can access. Executive-level roles see across all departments.</div>
       ${roles.map(r=>`
