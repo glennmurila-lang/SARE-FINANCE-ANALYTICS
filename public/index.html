@@ -1110,7 +1110,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
               <button class="topbar-btn primary" onclick="openAddRole()">＋ New role</button>
             </div>
             <div style="overflow-x:auto"><table class="admin-table">
-              <thead><tr><th>Role name</th><th>Sees all departments</th><th>Description</th><th>Users</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Role name</th><th>Description</th><th>Users</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="roles-tbody"></tbody>
             </table></div>
           </div>
@@ -3340,7 +3340,6 @@ async function loadRoles(){
     document.getElementById('roles-tbody').innerHTML=roles.map(r=>`
       <tr style="${r.active===false?'opacity:.6':''}">
         <td><strong>${r.name}</strong></td>
-        <td><span class="${r.canSeeAllDepts?'eye-yes':'eye-no'}">${r.canSeeAllDepts?'✓ Yes':'— No'}</span></td>
         <td style="font-size:12px;color:var(--gray-600)">${r.description||'—'}</td>
         <td style="font-size:12px;font-weight:600;color:var(--navy)">${countMap[r.name]||0}</td>
         <td><span class="${r.active===false?'status-inactive':'status-active'}">${r.active===false?'● Inactive':'● Active'}</span></td>
@@ -3367,10 +3366,6 @@ function openAddRole(){
         <option value="manager" selected>Manager — own department</option>
         <option value="analyst">Analyst — own department, reports only</option>
       </select>
-    </div>
-    <div class="form-group" style="display:flex;align-items:center;gap:10px">
-      <input type="checkbox" id="m-rallsee" style="width:16px;height:16px;cursor:pointer">
-      <label for="m-rallsee" style="font-size:13px;cursor:pointer">Can see all departments (override)</label>
     </div>`;
   document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddRole()">Create role</button>`;
   document.getElementById('modal-overlay').style.display='flex';
@@ -3379,7 +3374,7 @@ function openAddRole(){
 async function submitAddRole(){
   document.getElementById('modal-error').style.display='none';
   try{
-    await api('/api/roles','POST',{name:document.getElementById('m-rname').value.trim(),description:document.getElementById('m-rdesc').value.trim(),accessLevel:document.getElementById('m-rlevel').value,canSeeAllDepts:document.getElementById('m-rallsee').checked});
+    await api('/api/roles','POST',{name:document.getElementById('m-rname').value.trim(),description:document.getElementById('m-rdesc').value.trim(),accessLevel:document.getElementById('m-rlevel').value,canSeeAllDepts:false});
     closeModal();loadRoles();toast('✅ Role created');
   }catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
@@ -3397,17 +3392,13 @@ function openEditRole(id,name,level,allsee,desc){
         <option value="manager" ${level==='manager'?'selected':''}>Manager — own department</option>
         <option value="analyst" ${level==='analyst'?'selected':''}>Analyst — own department, reports only</option>
       </select>
-    </div>
-    <div class="form-group" style="display:flex;align-items:center;gap:10px">
-      <input type="checkbox" id="m-rallsee" ${allsee?'checked':''} style="width:16px;height:16px;cursor:pointer">
-      <label for="m-rallsee" style="font-size:13px;cursor:pointer">Can see all departments</label>
     </div>`;
   document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitEditRole('${id}')">Save changes</button>`;
   document.getElementById('modal-overlay').style.display='flex';
 }
 
 async function submitEditRole(id){
-  try{await api('/api/roles/'+id,'PUT',{name:document.getElementById('m-rname').value.trim(),description:document.getElementById('m-rdesc').value.trim(),accessLevel:document.getElementById('m-rlevel').value,canSeeAllDepts:document.getElementById('m-rallsee').checked});closeModal();loadRoles();toast('✅ Role updated');}
+  try{await api('/api/roles/'+id,'PUT',{name:document.getElementById('m-rname').value.trim(),description:document.getElementById('m-rdesc').value.trim(),accessLevel:document.getElementById('m-rlevel').value,canSeeAllDepts:false});closeModal();loadRoles();toast('✅ Role updated');}
   catch(e){document.getElementById('modal-error').textContent=e.message;document.getElementById('modal-error').style.display='block';}
 }
 
@@ -3426,18 +3417,18 @@ async function deleteRole(id,name){
 // ── ACCESS MAP ────────────────────────────────────────────────────────────────
 async function loadAccessMap(){
   try{
-    const [roles,depts]=await Promise.all([api('/api/roles'),api('/api/departments')]);
+    const titles=await api('/api/titles');
     const alClass={executive:'al-executive',manager:'al-manager',analyst:'al-analyst'};
-    const alLabel={executive:'All departments',manager:'Own dept — team',analyst:'Own dept — reports'};
+    const alLabel={executive:'Sees every department',manager:'Own department — sees and manages their team',analyst:'Own work only'};
     document.getElementById('access-map').innerHTML=`
-      <div style="font-size:11px;color:var(--gray-400);margin-bottom:12px">Shows what each role can access. Executive-level roles see across all departments.</div>
-      ${roles.map(r=>`
+      <div style="font-size:11px;color:var(--gray-400);margin-bottom:12px">Access comes from a person's <strong>Title</strong> (their level), not their role. Only Executive-level titles see across departments.</div>
+      ${titles.map(t=>`
         <div class="access-row">
-          <div style="min-width:160px;font-weight:600;font-size:13px">${r.name}</div>
-          <span class="access-level-pill ${alClass[r.accessLevel]||'al-analyst'}">${r.accessLevel}</span>
-          <div style="flex:1;font-size:12px;color:var(--gray-600)">${alLabel[r.accessLevel]||'Own department'}</div>
-          <span class="${r.canSeeAllDepts?'eye-yes':'eye-no'}" style="min-width:80px">${r.canSeeAllDepts?'👁 All depts':'🔒 Own dept'}</span>
-          <div style="font-size:11px;color:var(--gray-400)">${r.description||''}</div>
+          <div style="min-width:160px;font-weight:600;font-size:13px">${escapeHtml(t.name)}</div>
+          <span class="access-level-pill ${alClass[t.accessLevel]||'al-analyst'}">${t.accessLevel}</span>
+          <div style="flex:1;font-size:12px;color:var(--gray-600)">${alLabel[t.accessLevel]||'Own department'}</div>
+          <span class="${t.accessLevel==='executive'?'eye-yes':'eye-no'}" style="min-width:80px">${t.accessLevel==='executive'?'👁 All depts':'🔒 Own dept'}</span>
+          <div style="font-size:11px;color:var(--gray-400)">${escapeHtml(t.description||'')}</div>
         </div>`).join('')}`;
   }catch(e){toast('Failed to load access map');}
 }
