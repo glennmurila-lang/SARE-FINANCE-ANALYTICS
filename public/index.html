@@ -1411,6 +1411,11 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             </div>
             <div id="core-tasks-list"></div>
           </div>
+          <div class="card" style="margin-bottom:14px" id="task-calendar-card">
+            <div class="card-title" style="margin-bottom:2px">🗓 Workload calendar <span style="font-weight:500;color:var(--gray-500);font-size:11px">· hours planned per day, 8h limit</span></div>
+            <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">Click a day to see what is planned on it. A day holds at most 8 hours.</div>
+            <div id="task-calendar-body"></div>
+          </div>
           <div class="card" style="margin-bottom:14px" id="task-outlook-card">
             <div class="card-title" style="margin-bottom:2px">📊 Performance record &amp; outlook <span id="task-outlook-gran" style="font-weight:500;color:var(--gray-500);font-size:11px"></span></div>
             <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">How you have been doing, period by period, and what is already lined up. Follows the Week / Month buttons above.</div>
@@ -1434,8 +1439,6 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-mine" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-mine" style="height:200px"><canvas id="chart-tasktrend-mine" role="img" aria-label="My task completion trend">Task completion trend.</canvas></div>
           </div>
-          <div id="task-prio-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
-          <div id="task-status-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
           <div style="margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
             <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add a task</button>
             <label id="tasks-view-user-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--gray-600)">Viewing
@@ -4055,7 +4058,7 @@ async function loadMyTasksBoard() {
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
     renderPriorityBar(tasks); renderStatusBar(tasks);
-    loadTaskOutlook();
+    loadTaskOutlook(); loadWorkloadCalendar();
     board.style.gridTemplateColumns = taskStatusFilter === 'all' ? 'repeat(3,1fr)' : '1fr';
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
       if (taskStatusFilter !== 'all' && taskStatusFilter !== status) return '';
@@ -4345,7 +4348,7 @@ async function loadTaskOutlook(){
 
 
 // ── Collapsible cards (Core tasks, Performance & outlook, trend charts) ─────
-const COLLAPSIBLE_CARDS=['core-tasks-card','task-outlook-card','tasktrend-card-mine','tasktrend-card-team'];
+const COLLAPSIBLE_CARDS=['core-tasks-card','task-calendar-card','task-outlook-card','tasktrend-card-mine','tasktrend-card-team'];
 function collapsedSet(){ try{ return JSON.parse(localStorage.getItem('sare_collapsed')||'[]'); }catch{ return []; } }
 function applyCollapse(id){
   const card=document.getElementById(id); if(!card) return;
@@ -4372,6 +4375,82 @@ function initCollapsibles(){
   });
 }
 document.addEventListener('DOMContentLoaded',initCollapsibles);
+
+
+// ── Day workload: at most 8 planned hours per day ─────────────────────────────
+const DAY_CAP=8;
+window._dayLoad={};   // date -> hours already planned
+window._dayTasks={};  // date -> [tasks]
+function buildDayLoad(tasks){
+  const hrs={}, list={};
+  tasks.forEach(t=>{ if(!t.plannedDate) return; hrs[t.plannedDate]=(hrs[t.plannedDate]||0)+(Number(t.effortHours)||0); (list[t.plannedDate]=list[t.plannedDate]||[]).push(t); });
+  window._dayLoad=hrs; window._dayTasks=list;
+}
+async function loadDayLoads(){
+  const ownerId=document.getElementById('task-owner')?.value;
+  try{ const d=await api('/api/tasks/all'+(ownerId?'?userId='+encodeURIComponent(ownerId):'')); buildDayLoad(d.tasks); }catch{ buildDayLoad([]); }
+  updateDayLoadMeter();
+}
+function dayHoursLeft(date){ if(!date) return null; return Math.max(0, DAY_CAP-(window._dayLoad[date]||0)); }
+const loadColor=h=>h>=DAY_CAP?'#DC2626':h>=6?'#D97706':'#16A34A';
+function updateDayLoadMeter(){
+  const dateEl=document.getElementById('task-date'), meter=document.getElementById('day-meter'), strip=document.getElementById('day-strip'); if(!dateEl||!meter) return;
+  const date=dateEl.value, used=window._dayLoad[date]||0, left=Math.max(0,DAY_CAP-used);
+  const eff=Number(document.getElementById('task-effort')?.value)||0;
+  const after=used+eff;
+  if(date){
+    const d=new Date(date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short'});
+    const over=after>DAY_CAP;
+    meter.innerHTML=`<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--gray-200)"><div style="width:${Math.min(100,used/DAY_CAP*100)}%;background:${loadColor(used)}"></div><div style="width:${Math.max(0,Math.min(100-used/DAY_CAP*100,eff/DAY_CAP*100))}%;background:${over?'#DC2626':'#93C5FD'}"></div></div>
+      <div style="font-size:11px;margin-top:4px;color:${over?'#DC2626':'var(--gray-600)'}"><b>${d}</b>: ${used}h already planned of ${DAY_CAP}h · <b>${left}h left</b>${eff?` · this task adds ${eff}h → ${after}h${over?' — over the limit':''}`:''}</div>`;
+  } else meter.innerHTML='';
+  if(strip){
+    const sel=document.getElementById('task-core'), opt=sel&&sel.options[sel.selectedIndex];
+    if(!opt||!opt.value){ strip.innerHTML=''; return; }
+    const today=toDateInputValue(new Date()), min=dateEl.min||today, max=dateEl.max||opt.dataset.end;
+    const days=[]; for(let d=new Date(min+'T00:00:00'); toDateInputValue(d)<=max && days.length<14; d.setDate(d.getDate()+1)) days.push(toDateInputValue(d));
+    strip.innerHTML=days.map(ds=>{ const u=window._dayLoad[ds]||0, full=u>=DAY_CAP, on=ds===date, c=loadColor(u);
+      const dt=new Date(ds+'T00:00:00');
+      return `<button type="button" ${full?'disabled':''} onclick="document.getElementById('task-date').value='${ds}';updateDayLoadMeter()" title="${u}h of ${DAY_CAP}h planned" style="border:1.5px solid ${on?'#004880':'var(--gray-200)'};background:${on?'#EAF2FB':'#fff'};border-radius:8px;padding:3px 6px;min-width:46px;cursor:${full?'not-allowed':'pointer'};opacity:${full?.55:1};font-family:inherit"><div style="font-size:9px;color:var(--gray-500)">${dt.toLocaleDateString('en-GB',{weekday:'short'})} ${dt.getDate()}</div><div style="height:4px;border-radius:2px;background:var(--gray-200);margin:2px 0"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div></button>`; }).join('');
+  }
+}
+
+// ── Workload calendar (month grid of planned hours per day) ──────────────────
+let calMonthOffset=0, calSelected=null;
+async function loadWorkloadCalendar(){
+  const el=document.getElementById('task-calendar-body'); if(!el) return;
+  try{
+    const d=await api('/api/tasks/all'+(taskViewUserId?'?userId='+encodeURIComponent(taskViewUserId):''));
+    const hrs={}, list={}; d.tasks.forEach(t=>{ if(!t.plannedDate) return; hrs[t.plannedDate]=(hrs[t.plannedDate]||0)+(Number(t.effortHours)||0); (list[t.plannedDate]=list[t.plannedDate]||[]).push(t); });
+    window._calHrs=hrs; window._calList=list;
+    renderWorkloadCalendar();
+  }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
+}
+function shiftCal(n){ calMonthOffset+=n; calSelected=null; renderWorkloadCalendar(); }
+function pickCalDay(ds){ calSelected=calSelected===ds?null:ds; renderWorkloadCalendar(); }
+function renderWorkloadCalendar(){
+  const el=document.getElementById('task-calendar-body'); if(!el) return;
+  const hrs=window._calHrs||{}, list=window._calList||{};
+  const base=new Date(); base.setDate(1); base.setMonth(base.getMonth()+calMonthOffset);
+  const y=base.getFullYear(), m=base.getMonth(), first=new Date(y,m,1), days=new Date(y,m+1,0).getDate();
+  const lead=(first.getDay()+6)%7, today=toDateInputValue(new Date());
+  let cells=''; for(let i=0;i<lead;i++) cells+='<div></div>';
+  for(let day=1;day<=days;day++){
+    const ds=toDateInputValue(new Date(y,m,day)), u=hrs[ds]||0, c=loadColor(u), past=ds<today, sel=ds===calSelected;
+    cells+=`<div onclick="pickCalDay('${ds}')" title="${u}h planned" style="cursor:pointer;border:1.5px solid ${sel?'#004880':ds===today?'#1B6FE4':'var(--gray-200)'};border-radius:7px;padding:3px 5px;min-height:44px;background:${u?c+'12':'#fff'};opacity:${past&&!u?.55:1}">
+      <div style="font-size:10px;color:var(--gray-600);font-weight:${ds===today?800:500}">${day}</div>
+      ${u?`<div style="height:4px;border-radius:2px;background:var(--gray-200);margin:3px 0 2px"><div style="height:100%;width:${Math.min(100,u/DAY_CAP*100)}%;background:${c};border-radius:2px"></div></div><div style="font-size:9.5px;font-weight:700;color:${c}">${u}/${DAY_CAP}h</div>`:''}</div>`;
+  }
+  let detail='';
+  if(calSelected){
+    const ts=list[calSelected]||[], u=hrs[calSelected]||0;
+    detail=`<div style="margin-top:10px;background:var(--gray-50);border-radius:8px;padding:10px 12px"><div style="font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px">${new Date(calSelected+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long'})} — ${u}h of ${DAY_CAP}h planned · <span style="color:${loadColor(u)}">${Math.max(0,DAY_CAP-u)}h free</span></div>`+
+      (ts.length?ts.map(t=>`<div style="display:flex;gap:8px;font-size:11.5px;padding:4px 0;border-top:1px dashed var(--gray-200)"><span style="flex:1">${escapeHtml(t.title)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?` <span style="color:#4338CA">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}</span><span style="color:var(--gray-500)">${t.status==='done'?'Completed':t.status==='in_progress'?'In progress':'To do'}</span><b>${t.effortHours||0}h</b></div>`).join(''):'<div style="font-size:11.5px;color:var(--gray-500)">Nothing planned — the whole 8h is free.</div>')+'</div>';
+  }
+  el.innerHTML=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:12px" onclick="shiftCal(-1)">‹</button><div style="font-weight:700;font-size:12.5px;color:var(--navy);min-width:130px;text-align:center">${base.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</div><button class="btn-secondary" style="width:auto;padding:4px 10px;font-size:12px" onclick="shiftCal(1)">›</button>
+    <span style="font-size:10.5px;color:var(--gray-500);margin-left:auto"><b style="color:#16A34A">●</b> under 6h <b style="color:#D97706">●</b> 6–8h <b style="color:#DC2626">●</b> full (8h)</span></div>
+    <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;max-width:640px"><div style="display:contents">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(w=>`<div style="font-size:9.5px;text-transform:uppercase;color:var(--gray-500);text-align:center">${w}</div>`).join('')}</div>${cells}</div>${detail}`;
+}
 
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
@@ -4405,17 +4484,18 @@ async function openAddTask(presetCoreId) {
     <div class="form-group"><label class="form-label">Core task <span style="color:var(--red)">*</span></label><select class="form-select" id="task-core" onchange="onTaskCoreChange()"></select><div id="task-core-note" style="font-size:10.5px;color:var(--gray-500);margin-top:3px"></div></div>
     <div class="form-group"><label class="form-label">Task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
     <div style="display:flex;gap:10px">
-      <div class="form-group" style="flex:1"><label class="form-label">Estimated effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" placeholder="e.g. 3"></div>
+      <div class="form-group" style="flex:1"><label class="form-label">Effort (hours) <span style="color:var(--red)">*</span></label><input class="form-input" id="task-effort" type="number" min="0.25" max="8" step="0.25" placeholder="e.g. 3" oninput="updateDayLoadMeter()"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
     </div>
     <div class="form-group"><label class="form-label">Details (optional)</label><input class="form-input" id="task-desc" type="text" placeholder="Any extra context"></div>
-    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date"></div>
+    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date" onchange="updateDayLoadMeter()"><div id="day-strip" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px"></div><div id="day-meter" style="margin-top:8px"></div></div>
     <div style="font-size:10.5px;color:var(--gray-400);margin:-8px 0 10px">The day must fall within the core task's start and end dates, and cannot be a day already gone.</div>
     <div class="form-group"><label class="form-label">Status</label><select class="form-select" id="task-status"><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="done">Done</option></select></div>
   `;
   document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddTask()">Add task</button>`;
   document.getElementById('modal-overlay').style.display = 'flex';
   fillCoreSelect(myCores, presetCoreId);
+  loadDayLoads();
 }
 function fillCoreSelect(cores, presetId) {
   const sel = document.getElementById('task-core'), note = document.getElementById('task-core-note'); if (!sel) return;
@@ -4434,6 +4514,7 @@ async function reloadCoresForOwner() {
   try {
     const cores = (await api('/api/core-tasks' + (ownerId ? '?userId=' + encodeURIComponent(ownerId) : ''))).filter(c => !c.completedAt);
     fillCoreSelect(cores);
+    loadDayLoads();
     if (ownerId && !cores.length) document.getElementById('task-core-note').innerHTML = '<span style="color:var(--red)">This person has no open core task. Assign them one first with “+ Add a sprint”.</span>';
   } catch (e) { toast('⚠ ' + e.message); }
 }
@@ -4447,6 +4528,7 @@ function onTaskCoreChange() {
   date.min = min; date.max = opt.dataset.end;
   if (!date.value || date.value < min) date.value = min;
   if (date.value > opt.dataset.end) date.value = opt.dataset.end;
+  updateDayLoadMeter();
 }
 
 function openEditTask(id){
@@ -4480,6 +4562,8 @@ async function submitAddTask() {
   if (!title) return modalErr('Title is required');
   if (!document.getElementById('task-core')?.value) return modalErr('Choose the core task this sprint task belongs to');
   if (!priority) return modalErr('Choose a priority flag: Urgent, Important or Good to do');
+  if (effortHours === '' || Number(effortHours) <= 0) return modalErr('Estimate the effort in hours so your day’s workload can be checked');
+  { const left = dayHoursLeft(document.getElementById('task-date')?.value); if (left !== null && Number(effortHours) > left) return modalErr(left <= 0 ? 'That day is already full (8h) — pick another day' : 'Only '+left+'h left on that day — shorten this task, split it, or pick another day'); }
   const status = document.getElementById('task-status').value;
   const plannedDate = document.getElementById('task-date')?.value || '';
   const ownerSel = document.getElementById('task-owner');
