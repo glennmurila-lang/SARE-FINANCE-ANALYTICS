@@ -1067,6 +1067,13 @@ app.get('/api/dept/members', auth, async (req,res) => {
     // for. This feeds the owner/reliever/reviewer pickers on schedules and the
     // offboarding flow, so a looser rule here would quietly reopen the same
     // cross-department leak those are guarded against elsewhere.
+    // "My Team" is strictly your own department — nobody else, whatever else you may be
+    // allowed to see elsewhere (an "All depts" role, a department grant, an executive
+    // level). The pickers still use the wider, permission-based list below.
+    if (req.query.scope === 'mine') {
+      const mine = await db.find({ department: req.user.department }, { password:0 });
+      return res.json(mine.sort(byNameAZ).map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, jobRole:u.role, department:u.department, accessLevel:u.accessLevel, title:u.title||null, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin||null })));
+    }
     const isExec = await hasOrgWideVisibility(req.user);
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const query = visibleDepts ? { department: { $in: visibleDepts } } : {};
