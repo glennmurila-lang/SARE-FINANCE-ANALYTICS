@@ -1555,6 +1555,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
       </div>
 
       <div id="view-workflows" style="display:none">
+        <div id="review-queue-card"></div>
         <div class="card" style="margin-bottom:14px">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
             <div class="card-title" style="margin:0">🔄 Submitted reports and insights</div>
@@ -4114,7 +4115,7 @@ function taskCardHtml(t, status, readOnly) {
   window._taskCache=window._taskCache||{}; window._taskCache[t.id]=t;
   return `
     <div style="border:1px solid var(--gray-100);border-left:4px solid ${pm.color};border-radius:8px;padding:9px 10px;background:#fff">
-      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${(t.rolledFrom&&t.rolledFrom.length)?`<span title="Moved forward ${t.rolledFrom.length} time(s)" style="font-size:9.5px;font-weight:700;color:#B45309;background:#FFFBEB;padding:1px 7px;border-radius:10px">↷ moved ${t.rolledFrom.length}×</span>`:''}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Sprint task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
+      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.delegatedFrom?`<span title="${escapeHtml(t.delegatedFrom.note||'')}" style="font-size:9.5px;font-weight:700;color:#0F766E;background:#F0FDFA;padding:1px 7px;border-radius:10px">⇢ from ${escapeHtml(t.delegatedFrom.name)}</span>`:''}${(t.rolledFrom&&t.rolledFrom.length)?`<span title="Moved forward ${t.rolledFrom.length} time(s)" style="font-size:9.5px;font-weight:700;color:#B45309;background:#FFFBEB;padding:1px 7px;border-radius:10px">↷ moved ${t.rolledFrom.length}×</span>`:''}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Sprint task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
         <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
         ${dayLabel ? `<span style="font-size:9.5px;font-weight:700;color:#1B6FE4;background:#EBF5FF;padding:2px 6px;border-radius:10px;white-space:nowrap;flex-shrink:0">${dayLabel}</span>` : ''}
@@ -4126,7 +4127,7 @@ function taskCardHtml(t, status, readOnly) {
         <div style="display:flex;gap:4px">
           ${others.map(s => `<button class="btn-secondary" style="width:auto;padding:3px 7px;font-size:10px" onclick="moveTask('${t.id}','${s}')" title="Move to ${TASK_COLUMNS.find(c=>c[0]===s)[1]}">${s==='todo'?'↺':s==='in_progress'?'▶':'✓'}</button>`).join('')}
         </div>
-        <span>${(!readOnly&&status!=='done'&&t.plannedDate)?`<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="rollTask('${t.id}')" title="Move to the next day with room">↷</button>`:''}<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openEditTask('${t.id}')" title="Edit priority, impact and effort">✎</button><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button></span>
+        <span>${(!readOnly&&status!=='done'&&t.plannedDate)?`<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="rollTask('${t.id}')" title="Move to the next day with room">↷</button>`:''}${(!readOnly&&status!=='done'&&window._canSeeManagerFeatures&&!t.delegatedFrom)?`<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openDelegateTask('${t.id}')" title="Delegate this task to someone in your department">⇢</button>`:''}<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openEditTask('${t.id}')" title="Edit priority, impact and effort">✎</button><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button></span>
       </div>`}
     </div>`;
 }
@@ -4585,6 +4586,109 @@ function renderTeamHeatmap(sel){
     <table style="border-collapse:separate;border-spacing:2px"><thead><tr><th></th>${head}<th></th></tr></thead><tbody>${body}<tr><td style="font-size:10px;color:var(--gray-500);font-weight:600">Team total</td>${colTot}<td></td></tr></tbody></table>${detail}</div>`;
 }
 function pickHeat(u,ds){ renderTeamHeatmap({u,d:ds}); }
+
+
+// ── Review queue, capacity meter and delegation ─────────────────────────────
+const TIER_META={priority:['Priority — look at these first','#DC2626','#FEF2F2'],normal:['To review','#1B6FE4','#EFF6FF'],routine:['Routine — can be closed on the AI summary','#16A34A','#F0FDF4'],waiting:['Waiting on the submitter','#6B7280','#F3F4F6']};
+let reviewQueueData=null;
+async function loadReviewQueue(){
+  const el=document.getElementById('review-queue-card'); if(!el) return;
+  try{ reviewQueueData=await api('/api/review/queue'); renderReviewQueue(); }catch(e){ el.innerHTML=''; }
+}
+function fmtMin(m){ return m>=60?Math.floor(m/60)+'h '+(m%60?m%60+'m':''):m+'m'; }
+function renderReviewQueue(){
+  const el=document.getElementById('review-queue-card'), d=reviewQueueData; if(!el||!d) return;
+  if(!d.items.length&&!d.delegatedOut.length&&!d.canDelegate){ el.innerHTML=''; return; }
+  const cap=d.capacity, lc={ok:['#16A34A','On top of it'],tight:['#D97706','Getting tight'],over:['#DC2626','Too much for this week']}[cap.level];
+  const pct=Math.min(100,Math.round(cap.needHours/Math.max(0.1,cap.usableHours)*100));
+  const meter=`<div style="background:var(--gray-50);border-radius:10px;padding:12px 14px;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-weight:700;font-size:12.5px;color:var(--navy)">⏱ Review capacity — rest of this week</div><span style="font-size:11px;font-weight:700;color:${lc[0]};background:${lc[0]}18;padding:2px 10px;border-radius:10px">${lc[1]}</span></div>
+    <div style="height:12px;border-radius:6px;background:var(--gray-200);margin:8px 0 5px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${lc[0]}"></div></div>
+    <div style="font-size:12px;color:var(--gray-700)">${escapeHtml(cap.message)}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${cap.perDay.map(x=>`<div title="${x.planned}h of tasks${x.meetings?' · '+x.meetings+'h meetings':''}" style="border:1px solid var(--gray-200);background:#fff;border-radius:7px;padding:3px 8px;font-size:10.5px"><b>${new Date(x.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short'})}</b> ${x.free}h free</div>`).join('')}</div>
+    <div style="font-size:10.5px;color:var(--gray-500);margin-top:6px">Free time = 8h a day minus your planned tasks${cap.calendarConnected?' and meetings':' (connect Outlook in My Profile to count meetings too)'}. About 60% of it is counted as time you can really give to reviews.</div></div>`;
+  const groups=['priority','normal','routine','waiting'].map(t=>{
+    const items=d.items.filter(i=>i.tier===t); if(!items.length) return '';
+    const m=TIER_META[t];
+    return `<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:${m[1]};margin-bottom:6px">${m[0]} · ${items.length}${t!=='waiting'?' · about '+fmtMin(items.reduce((a,i)=>a+i.estMinutes,0)):''}</div>${items.map(i=>reviewRowHtml(i,m)).join('')}</div>`; }).join('');
+  const out=d.delegatedOut.length?`<div style="margin-top:6px"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#0F766E;margin-bottom:6px">⇢ Delegated by you · ${d.delegatedOut.length}</div>${d.delegatedOut.map(i=>`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--gray-200);border-radius:8px;padding:7px 10px;margin-bottom:5px;font-size:12px"><span style="flex:1;min-width:160px"><b>${escapeHtml(i.title)}</b> · ${escapeHtml(i.submitter||'')}</span><span style="color:#0F766E">with <b>${escapeHtml(i.delegatedToName)}</b></span><span class="submission-status ${getStatusClass(i.status)}">${getStatusLabel(i.status)}</span><button class="tbl-btn" onclick="takeBackReview('${i.id}')">Take back</button></div>`).join('')}</div>`:'';
+  el.innerHTML=`<div class="card" style="margin-bottom:14px"><div class="card-title" style="margin-bottom:10px">📥 Review queue</div>${meter}${groups||'<div style="font-size:12.5px;color:var(--gray-500);padding:4px 0 10px">Nothing is waiting for your review. 🎉</div>'}${out}</div>`;
+}
+function reviewRowHtml(i,m){
+  const sub=i.delegatedToMe?`<span style="font-size:10px;font-weight:700;color:#0F766E;background:#F0FDFA;padding:1px 7px;border-radius:10px">⇢ delegated to you${i.delegatedByName?' by '+escapeHtml(i.delegatedByName):''}</span>`:'';
+  return `<div style="border:1px solid var(--gray-200);border-left:4px solid ${m[1]};border-radius:8px;padding:9px 12px;margin-bottom:6px;background:#fff">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div style="min-width:0;flex:1"><div style="font-weight:700;font-size:13px;color:var(--navy)">${escapeHtml(i.title)} ${sub}</div>
+      <div style="font-size:11px;color:var(--gray-500)">${escapeHtml(i.submitter||'')} · ${escapeHtml(i.department||'')} · waiting ${i.ageDays<1?'less than a day':i.ageDays.toFixed(1)+' days'} · est. ${i.tier==='waiting'?'—':fmtMin(i.estMinutes)}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tbl-btn primary" style="background:var(--navy);color:#fff;border-color:var(--navy)" onclick="openSubmissionPanel('${i.id}')">${i.analysed?'✦ Open':'Open & analyse'}</button>
+      ${i.tier==='routine'?`<button class="tbl-btn" style="color:#166534;border-color:#86EFAC" onclick="closeOnSummary('${i.id}')">✓ Close on summary</button>`:''}
+      ${(d=>d.canDelegate&&!i.delegatedToMe&&i.tier!=='waiting'?`<button class="tbl-btn" onclick="openDelegateReview('${i.id}')">⇢ Delegate</button>`:'')(reviewQueueData)}</div></div>
+    ${i.reasons.length?`<div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap">${i.reasons.map(r=>`<span style="font-size:10px;color:${m[1]};background:${m[2]};padding:1px 8px;border-radius:10px">${escapeHtml(r)}</span>`).join('')}</div>`:''}
+    ${i.delegationNote&&i.delegatedToMe?`<div style="font-size:11px;color:var(--gray-600);margin-top:5px">📝 ${escapeHtml(i.delegationNote)}</div>`:''}</div>`;
+}
+async function closeOnSummary(id){
+  if(!confirm('Close this report on the AI summary alone? Only do this for routine reports you have checked the headline figures of.')) return;
+  try{ await api('/api/review/'+id+'/close-on-summary','POST',{}); toast('✅ Closed on summary'); loadWorkflows(); }catch(e){ toast('⚠ '+e.message); }
+}
+async function takeBackReview(id){
+  try{ await api('/api/submissions/'+id+'/delegate','DELETE'); toast('Review taken back'); loadWorkflows(); }catch(e){ toast('⚠ '+e.message); }
+}
+async function delegateOptions(){
+  const data=await api('/api/dept/members?scope=mine');
+  return data.filter(m=>m.id!==USER?.id&&m.active!==false);
+}
+async function openDelegateReview(id){
+  const i=(reviewQueueData?.items||[]).find(x=>x.id===id); if(!i) return;
+  let people=[]; try{ people=(await delegateOptions()).filter(m=>m.name!==i.submitter); }catch{}
+  document.getElementById('modal-title').textContent='Delegate this review';
+  document.getElementById('modal-sub').textContent=i.title+' · submitted by '+(i.submitter||'');
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`<div class="form-group"><label class="form-label">Delegate to</label><select class="form-select" id="dlg-user"><option value="">— Choose someone in your department —</option>${people.map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</select></div>
+    <div class="form-group"><label class="form-label">What should they look for? (optional)</label><input class="form-input" id="dlg-note" type="text" maxlength="300" placeholder="e.g. Check the reconciliation totals against last month"></div>
+    <div style="font-size:11px;color:var(--gray-500)">They will be able to open the report, run the analysis and update its status. You can take it back at any time.</div>`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitDelegateReview('${id}')">Delegate review</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function submitDelegateReview(id){
+  const userId=document.getElementById('dlg-user').value, note=document.getElementById('dlg-note').value.trim(), err=document.getElementById('modal-error');
+  if(!userId){ err.textContent='Choose who to delegate it to'; err.style.display='block'; return; }
+  try{ await api('/api/submissions/'+id+'/delegate','PUT',{userId,note}); closeModal(); toast('⇢ Review delegated'); loadWorkflows(); }
+  catch(e){ err.textContent=e.message; err.style.display='block'; }
+}
+async function openDelegateTask(id){
+  const t=(window._taskCache||{})[id]; if(!t) return;
+  let people=[]; try{ people=await delegateOptions(); }catch{}
+  document.getElementById('modal-title').textContent='Delegate this task';
+  document.getElementById('modal-sub').textContent=t.title+(t.effortHours?' · '+t.effortHours+'h':'');
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`<div class="form-group"><label class="form-label">Delegate to</label><select class="form-select" id="dlg-user" onchange="loadDelegateCores()"><option value="">— Choose someone in your department —</option>${people.map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</select></div>
+    <div class="form-group"><label class="form-label">Their core task <span style="color:var(--red)">*</span></label><select class="form-select" id="dlg-core" onchange="onDlgCoreChange()"><option value="">Choose a person first</option></select><div id="dlg-core-note" style="font-size:10.5px;color:var(--gray-500);margin-top:3px"></div></div>
+    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="dlg-date" value="${t.plannedDate||''}"></div>
+    <div class="form-group"><label class="form-label">Note (optional)</label><input class="form-input" id="dlg-note" type="text" maxlength="300" placeholder="Anything they should know"></div>
+    <div style="font-size:11px;color:var(--gray-500)">The task moves to them with its priority, effort and details. Their 8-hour day limit is checked. You can follow it under “Delegated by you”.</div>`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitDelegateTask('${id}')">Delegate task</button>`;
+  document.getElementById('modal-overlay').style.display='flex';
+}
+async function loadDelegateCores(){
+  const uid=document.getElementById('dlg-user').value, sel=document.getElementById('dlg-core'), note=document.getElementById('dlg-core-note');
+  if(!uid){ sel.innerHTML='<option value="">Choose a person first</option>'; return; }
+  try{
+    const cores=(await api('/api/core-tasks?userId='+encodeURIComponent(uid))).filter(c=>!c.completedAt);
+    sel.innerHTML=cores.length?'<option value="">— Choose a core task —</option>'+cores.map(c=>`<option value="${c.id}" data-start="${c.startDate}" data-end="${c.endDate}">★ ${escapeHtml(c.title)} (${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)})</option>`).join(''):'<option value="">No open core task</option>';
+    note.innerHTML=cores.length?'':'<span style="color:var(--red)">This person has no open core task. Give them one first with “+ Add a sprint”.</span>';
+  }catch(e){ note.textContent=e.message; }
+}
+function onDlgCoreChange(){
+  const sel=document.getElementById('dlg-core'), date=document.getElementById('dlg-date'), o=sel.options[sel.selectedIndex]; if(!o||!o.value) return;
+  const today=toDateInputValue(new Date()), min=o.dataset.start>today?o.dataset.start:today;
+  date.min=min; date.max=o.dataset.end; if(!date.value||date.value<min) date.value=min; if(date.value>o.dataset.end) date.value=o.dataset.end;
+}
+async function submitDelegateTask(id){
+  const err=document.getElementById('modal-error'), userId=document.getElementById('dlg-user').value, coreId=document.getElementById('dlg-core').value, plannedDate=document.getElementById('dlg-date').value, note=document.getElementById('dlg-note').value.trim();
+  if(!userId) { err.textContent='Choose who to delegate it to'; err.style.display='block'; return; }
+  if(!coreId) { err.textContent='Choose one of their core tasks'; err.style.display='block'; return; }
+  try{ await api('/api/tasks/'+id+'/delegate','POST',{userId,coreId,plannedDate,note}); closeModal(); toast('⇢ Task delegated'); loadMyTasksBoard(); }
+  catch(e){ err.textContent=e.message; err.style.display='block'; }
+}
 
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
@@ -5947,6 +6051,7 @@ async function submitReport(scheduleId, fileInput) {
 }
 
 async function loadWorkflows() {
+  loadReviewQueue();
   document.getElementById('workflows-empty').style.display='none';
   document.getElementById('workflows-list').innerHTML='<div style="text-align:center;padding:40px;color:var(--gray-400);font-size:13px">Loading submissions...</div>';
   try {
