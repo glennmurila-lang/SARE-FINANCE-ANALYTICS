@@ -199,14 +199,14 @@ function emailBase(bodyHtml) {
       <div><div class="brand">SARE Workflow Management System</div><div class="brand-sub">Make Cents Make Sense</div></div>
     </div>
     <div class="body">${bodyHtml}</div>
-    <div class="footer">SARE Workflow Management System - KPI’s and Reports &nbsp;·&nbsp; Make Cents Make Sense<br>This is an automated message — please do not reply to this email.</div>
+    <div class="footer">SARE Workflow Management System &nbsp;·&nbsp; Make Cents Make Sense<br>This is an automated message — please do not reply to this email.</div>
   </div></body></html>`;
 }
 
 function welcomeEmail(name, email, password, role, department) {
   return emailBase(`
     <div class="greeting">Welcome to the SARE Workflow Management System, ${name}! 👋</div>
-    <p class="text">You have been added to the SARE Workflow Management System - KPI’s and Reports. Use the credentials below to sign in and start generating executive-grade insights from your business reports.</p>
+    <p class="text">You have been added to the SARE Workflow Management System. Use the credentials below to sign in and start generating executive-grade insights from your business reports.</p>
     <div class="cred-box">
       <div class="cred-row"><span class="cred-label">Login URL</span><span class="cred-value">${APP_URL}</span></div>
       <div class="cred-row"><span class="cred-label">Email</span><span class="cred-value">${email}</span></div>
