@@ -44,6 +44,8 @@ const tasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'tasks
 const titlesDb = Datastore.create({ filename: path.join(__dirname, 'data', 'titles.db'), ...DS_OPTS });
 const coreTasksDb = Datastore.create({ filename: path.join(__dirname, 'data', 'coretasks.db'), ...DS_OPTS });
 const deletionLogDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletionlog.db'), ...DS_OPTS });
+// Private calendar links live in their own store so they can never leak through a user list.
+const calendarsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'calendars.db'), ...DS_OPTS });
 const deletionRequestsDb = Datastore.create({ filename: path.join(__dirname, 'data', 'deletion_requests.db'), ...DS_OPTS });
 
 // ── Helper: robust JSON parse with auto-repair ────────────────────────────────
@@ -2806,6 +2808,187 @@ app.get('/api/tasks/outlook', auth, async (req,res) => {
     for (let i = 1; i <= 4; i++) outlook.push(bucket(step(cur, i)));
     res.json({ granularity: gran, record, outlook });
   } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+
+// ── Outlook / calendar feed (read-only ICS link) ─────────────────────────────
+// A user pastes the "published calendar" ICS link from Outlook (or any calendar that
+// offers one). The server reads it, expands recurring meetings and lets the planner
+// warn about meetings when tasks are being planned. Nothing is ever written back.
+const WIN_TZ = { 'E. Africa Standard Time':'Africa/Nairobi','South Africa Standard Time':'Africa/Johannesburg','W. Europe Standard Time':'Europe/Berlin','GMT Standard Time':'Europe/London','UTC':'UTC','Greenwich Standard Time':'Atlantic/Reykjavik','Romance Standard Time':'Europe/Paris','Central Europe Standard Time':'Europe/Budapest','Eastern Standard Time':'America/New_York','Central Standard Time':'America/Chicago','Mountain Standard Time':'America/Denver','Pacific Standard Time':'America/Los_Angeles','India Standard Time':'Asia/Kolkata','Arabian Standard Time':'Asia/Dubai','Arab Standard Time':'Asia/Riyadh','Egypt Standard Time':'Africa/Cairo','W. Central Africa Standard Time':'Africa/Lagos','Central Africa Standard Time':'Africa/Maputo','Israel Standard Time':'Asia/Jerusalem','China Standard Time':'Asia/Shanghai','Tokyo Standard Time':'Asia/Tokyo','AUS Eastern Standard Time':'Australia/Sydney' };
+function tzOffsetMin(tz, utcMs) {
+  try {
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit' });
+    const p = Object.fromEntries(f.formatToParts(new Date(utcMs)).map(x => [x.type, x.value]));
+    return (Date.UTC(+p.year, +p.month-1, +p.day, +p.hour, +p.minute, +p.second) - utcMs) / 60000;
+  } catch { return null; }
+}
+function localToUtc(y, mo, d, h, mi, sec, tz, vtz) {
+  const naive = Date.UTC(y, mo-1, d, h, mi, sec);
+  const iana = WIN_TZ[tz] || tz;
+  if (iana && tzOffsetMin(iana, naive) !== null) {
+    let off = tzOffsetMin(iana, naive); let ms = naive - off*60000;
+    const off2 = tzOffsetMin(iana, ms); if (off2 !== off) ms = naive - off2*60000;
+    return ms;
+  }
+  const v = vtz && vtz[tz]; if (v !== undefined) return naive - v*60000;
+  return naive - 180*60000; // default: East Africa Time
+}
+function parseIcsDate(val, params, vtz) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(String(val).trim());
+  if (!m) return null;
+  const [ , y, mo, d, h, mi, sec, z ] = m;
+  if (h === undefined) return { ms: Date.UTC(+y, +mo-1, +d), allDay: true, ymd: `${y}-${mo}-${d}` };
+  if (z) return { ms: Date.UTC(+y, +mo-1, +d, +h, +mi, +(sec||0)) };
+  return { ms: localToUtc(+y, +mo, +d, +h, +mi, +(sec||0), params.TZID, vtz) };
+}
+function parseIcs(text) {
+  const raw = String(text).replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
+  const vtz = {}; const events = [];
+  let cur = null, curTz = null;
+  for (const line of raw) {
+    if (line === 'BEGIN:VEVENT') { cur = { exdates: [] }; continue; }
+    if (line === 'END:VEVENT') { if (cur && cur.start) events.push(cur); cur = null; continue; }
+    if (line === 'BEGIN:VTIMEZONE') { curTz = { id: null, std: null }; continue; }
+    if (line === 'END:VTIMEZONE') { if (curTz && curTz.id && curTz.std !== null) vtz[curTz.id] = curTz.std; curTz = null; continue; }
+    const i = line.indexOf(':'); if (i < 0) continue;
+    const head = line.slice(0, i), val = line.slice(i + 1);
+    const [name, ...ps] = head.split(';'); const params = {};
+    ps.forEach(p => { const [k, v] = p.split('='); params[k.toUpperCase()] = (v || '').replace(/"/g, ''); });
+    const N = name.toUpperCase();
+    if (curTz && !cur) {
+      if (N === 'TZID') curTz.id = val;
+      if (N === 'TZOFFSETTO') { const mm = /^([+-])(\d{2})(\d{2})/.exec(val); if (mm && curTz.std === null) curTz.std = (mm[1]==='-'?-1:1) * (+mm[2]*60 + +mm[3]); }
+      continue;
+    }
+    if (!cur) continue;
+    if (N === 'SUMMARY') cur.summary = val.replace(/\\,/g, ',').replace(/\\n/gi, ' ').replace(/\;/g, ';').replace(/\\\\/g, '\\');
+    else if (N === 'UID') cur.uid = val;
+    else if (N === 'STATUS') cur.status = val.toUpperCase();
+    else if (N === 'TRANSP') cur.transp = val.toUpperCase();
+    else if (N === 'DTSTART') { cur.start = parseIcsDate(val, params, vtz); cur.tz = params.TZID; }
+    else if (N === 'DTEND') cur.end = parseIcsDate(val, params, vtz);
+    else if (N === 'DURATION') { const dm = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(val); cur.durMs = (((+dm[1]||0)*24 + (+dm[2]||0))*60 + (+dm[3]||0)) * 60000; }
+    else if (N === 'RRULE') { cur.rrule = Object.fromEntries(val.split(';').map(x => x.split('='))); }
+    else if (N === 'EXDATE') val.split(',').forEach(v => { const p = parseIcsDate(v, params, vtz); if (p) cur.exdates.push(p.ms); });
+    else if (N === 'RECURRENCE-ID') { const p = parseIcsDate(val, params, vtz); if (p) cur.recurrenceId = p.ms; }
+  }
+  return events;
+}
+function expandEvents(events, fromMs, toMs) {
+  const out = []; const DAY = 86400000;
+  const overrides = new Set(events.filter(e => e.recurrenceId).map(e => (e.uid || '') + '|' + e.recurrenceId));
+  const push = (e, startMs, endMs) => {
+    if (e.status === 'CANCELLED') return;
+    if (endMs <= fromMs || startMs >= toMs) return;
+    out.push({ title: e.summary || '(no title)', startMs, endMs, allDay: !!e.start.allDay, free: e.transp === 'TRANSPARENT' });
+  };
+  for (const e of events) {
+    let dur = e.end ? e.end.ms - e.start.ms : (e.durMs !== undefined ? e.durMs : (e.start.allDay ? DAY : 0));
+    if (dur < 0) dur = 0;
+    if (!e.rrule || e.recurrenceId) { push(e, e.start.ms, e.start.ms + dur); continue; }
+    const r = e.rrule, interval = Math.max(1, +r.INTERVAL || 1), freq = r.FREQ;
+    const until = r.UNTIL ? (parseIcsDate(r.UNTIL, {}, {}) || {}).ms : Infinity;
+    const countMax = r.COUNT ? +r.COUNT : Infinity;
+    const dayCodes = ['SU','MO','TU','WE','TH','FR','SA'];
+    const byday = r.BYDAY ? r.BYDAY.split(',').map(x => dayCodes.indexOf(x.replace(/^[+-]?\d+/, ''))).filter(x => x >= 0) : null;
+    const startD = new Date(e.start.ms); // wall-clock reference in UTC; DST shifts are approximated by anchoring to the original UTC time of day
+    let n = 0, guard = 0;
+    const emit = (ms) => { if (ms > until) return false; n++; if (n > countMax) return false; if (!e.exdates.includes(ms) && !overrides.has((e.uid||'') + '|' + ms)) push(e, ms, ms + dur); return true; };
+    if (freq === 'DAILY') {
+      for (let k = 0; guard++ < 4000; k += interval) { const ms = e.start.ms + k*DAY; if (ms > toMs) break; if (!emit(ms)) break; }
+    } else if (freq === 'WEEKLY') {
+      const days = byday && byday.length ? byday : [startD.getUTCDay()];
+      const wkStart = e.start.ms - ((startD.getUTCDay() + 6) % 7) * DAY; // Monday of the first week (same time of day)
+      outer: for (let w = 0; guard++ < 2000; w += interval) {
+        for (const dcode of [1,2,3,4,5,6,0]) {
+          if (!days.includes(dcode)) continue;
+          const ms = wkStart + w*7*DAY + ((dcode + 6) % 7) * DAY;
+          if (ms < e.start.ms) continue;
+          if (ms > toMs) break outer;
+          if (!emit(ms)) break outer;
+        }
+      }
+    } else if (freq === 'MONTHLY') {
+      for (let k = 0; guard++ < 600; k += interval) { const dt = new Date(e.start.ms); dt.setUTCMonth(dt.getUTCMonth() + k); const ms = dt.getTime(); if (ms > toMs) break; if (!emit(ms)) break; }
+    } else if (freq === 'YEARLY') {
+      for (let k = 0; guard++ < 60; k += interval) { const dt = new Date(e.start.ms); dt.setUTCFullYear(dt.getUTCFullYear() + k); const ms = dt.getTime(); if (ms > toMs) break; if (!emit(ms)) break; }
+    } else push(e, e.start.ms, e.start.ms + dur);
+  }
+  return out.sort((a,b) => a.startMs - b.startMs);
+}
+const eatYmd = ms => new Date(ms + 3*3600000).toISOString().slice(0,10);
+const eatHm = ms => new Date(ms + 3*3600000).toISOString().slice(11,16);
+const calCache = new Map(); // userId -> { at, events }
+function isBlockedCalendarHost(u) {
+  if (process.env.ALLOW_LOCAL_CAL === '1') return false;
+  const h = u.hostname.toLowerCase();
+  return h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1)/.test(h);
+}
+function cleanCalendarUrl(v) {
+  let t = String(v || '').trim().replace(/^webcal:\/\//i, 'https://');
+  let u; try { u = new URL(t); } catch { return { error: 'That does not look like a link' }; }
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && process.env.ALLOW_LOCAL_CAL === '1'))) return { error: 'The calendar link must start with https://' };
+  if (isBlockedCalendarHost(u)) return { error: 'That address is not allowed' };
+  return { url: u.toString() };
+}
+async function fetchIcs(url) {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, redirect: 'follow', headers: { 'Accept': 'text/calendar, */*' } });
+    if (!r.ok) throw new Error('The calendar link answered with an error (' + r.status + '). Publish the calendar again and copy the new link.');
+    const text = await r.text();
+    if (text.length > 8*1024*1024) throw new Error('That calendar is too large to read');
+    if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('That link is not a calendar (ICS) feed');
+    return text;
+  } catch (e) { if (e.name === 'AbortError') throw new Error('The calendar link took too long to answer'); throw e; }
+  finally { clearTimeout(timer); }
+}
+async function userCalendarEvents(userId, url) {
+  const c = calCache.get(userId);
+  if (c && c.url === url && Date.now() - c.at < 10*60000) return c.events;
+  const events = parseIcs(await fetchIcs(url));
+  calCache.set(userId, { at: Date.now(), url, events });
+  return events;
+}
+
+app.get('/api/calendar/status', auth, async (req,res) => {
+  const c = await calendarsDb.findOne({ userId: req.user.id });
+  let host = ''; try { host = c ? new URL(c.url).hostname : ''; } catch {}
+  res.json({ connected: !!c, host });
+});
+app.put('/api/calendar/connect', auth, async (req,res) => {
+  try {
+    const c = cleanCalendarUrl(req.body && req.body.url);
+    if (c.error) return res.status(400).json({ error: c.error });
+    const events = parseIcs(await fetchIcs(c.url));
+    await calendarsDb.update({ userId: req.user.id }, { $set: { userId: req.user.id, url: c.url, updatedAt: new Date() } }, { upsert: true });
+    calCache.set(req.user.id, { at: Date.now(), url: c.url, events });
+    const now = Date.now();
+    res.json({ success: true, upcoming: expandEvents(events, now, now + 14*86400000).filter(e => !e.allDay).length });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/calendar', auth, async (req,res) => {
+  await calendarsDb.remove({ userId: req.user.id }, { multi: true });
+  calCache.delete(req.user.id);
+  res.json({ success: true });
+});
+// Meetings between two EAT days (inclusive), for the logged-in user only.
+app.get('/api/calendar/events', auth, async (req,res) => {
+  try {
+    const cal = await calendarsDb.findOne({ userId: req.user.id });
+    if (!cal) return res.json({ connected: false, events: [] });
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from||'') ? req.query.from : eatYmd(Date.now());
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to||'') ? req.query.to : eatYmd(Date.now() + 30*86400000);
+    const fromMs = Date.parse(from + 'T00:00:00Z') - 3*3600000, toMs = Date.parse(to + 'T00:00:00Z') + 21*3600000;
+    const inst = expandEvents(await userCalendarEvents(req.user.id, cal.url), fromMs, toMs);
+    const events = [];
+    inst.forEach(e => {
+      if (e.allDay) { events.push({ title:e.title, date:new Date(e.startMs).toISOString().slice(0,10), allDay:true, hours:0 }); return; }
+      events.push({ title:e.title, date:eatYmd(e.startMs), startTime:eatHm(e.startMs), endTime:eatHm(e.endMs), startMs:e.startMs, endMs:e.endMs, allDay:false, free:e.free, hours: Math.round((e.endMs - e.startMs)/900000)/4 });
+    });
+    res.json({ connected: true, events: events.filter(e => e.date >= from && e.date <= to) });
+  } catch(e) { res.status(502).json({ error: e.message }); }
 });
 
 app.get('/api/tasks/range', auth, async (req,res) => {
