@@ -196,17 +196,17 @@ function emailBase(bodyHtml) {
   <div class="wrap">
     <div class="header">
       <div class="logo">S</div>
-      <div><div class="brand">SARE Analytics</div><div class="brand-sub">Make Cents Make Sense</div></div>
+      <div><div class="brand">SARE Workflow Management System</div><div class="brand-sub">Make Cents Make Sense</div></div>
     </div>
     <div class="body">${bodyHtml}</div>
-    <div class="footer">SARE Analytics Intelligence Platform &nbsp;·&nbsp; Make Cents Make Sense<br>This is an automated message — please do not reply to this email.</div>
+    <div class="footer">SARE Workflow Management System - KPI’s and Reports &nbsp;·&nbsp; Make Cents Make Sense<br>This is an automated message — please do not reply to this email.</div>
   </div></body></html>`;
 }
 
 function welcomeEmail(name, email, password, role, department) {
   return emailBase(`
-    <div class="greeting">Welcome to SARE Analytics, ${name}! 👋</div>
-    <p class="text">You have been added to the SARE Analytics Intelligence Platform. Use the credentials below to sign in and start generating executive-grade insights from your business reports.</p>
+    <div class="greeting">Welcome to the SARE Workflow Management System, ${name}! 👋</div>
+    <p class="text">You have been added to the SARE Workflow Management System - KPI’s and Reports. Use the credentials below to sign in and start generating executive-grade insights from your business reports.</p>
     <div class="cred-box">
       <div class="cred-row"><span class="cred-label">Login URL</span><span class="cred-value">${APP_URL}</span></div>
       <div class="cred-row"><span class="cred-label">Email</span><span class="cred-value">${email}</span></div>
@@ -214,20 +214,20 @@ function welcomeEmail(name, email, password, role, department) {
       <div class="cred-row"><span class="cred-label">Role</span><span class="cred-value">${role}</span></div>
       <div class="cred-row"><span class="cred-label">Department</span><span class="cred-value">${department}</span></div>
     </div>
-    <a href="${APP_URL}" class="btn">Sign in to SARE Analytics →</a>
+    <a href="${APP_URL}" class="btn">Sign in to SARE Workflow Management System →</a>
     <div class="notice">🔒 For security, please change your password immediately after your first login.</div>`);
 }
 
 function passwordResetEmail(name, email, newPassword) {
   return emailBase(`
     <div class="greeting">Password reset — ${name}</div>
-    <p class="text">Your SARE Analytics password has been reset by your administrator.</p>
+    <p class="text">Your SARE Workflow Management System password has been reset by your administrator.</p>
     <div class="cred-box">
       <div class="cred-row"><span class="cred-label">Login URL</span><span class="cred-value">${APP_URL}</span></div>
       <div class="cred-row"><span class="cred-label">Email</span><span class="cred-value">${email}</span></div>
       <div class="cred-row"><span class="cred-label">New password</span><span class="cred-value">${newPassword}</span></div>
     </div>
-    <a href="${APP_URL}" class="btn">Sign in to SARE Analytics →</a>`);
+    <a href="${APP_URL}" class="btn">Sign in to SARE Workflow Management System →</a>`);
 }
 
 function otpEmail(name, code) {
@@ -253,8 +253,8 @@ function passwordResetCodeEmail(name, code) {
 function accountStatusEmail(name, active) {
   return emailBase(`
     <div class="greeting">Account ${active ? 'activated' : 'disabled'} — ${name}</div>
-    <p class="text">Your SARE Analytics account has been <strong>${active ? 'activated' : 'disabled'}</strong> by your administrator.</p>
-    ${active ? `<a href="${APP_URL}" class="btn">Sign in to SARE Analytics →</a>` : ''}`);
+    <p class="text">Your SARE Workflow Management System account has been <strong>${active ? 'activated' : 'disabled'}</strong> by your administrator.</p>
+    ${active ? `<a href="${APP_URL}" class="btn">Sign in to SARE Workflow Management System →</a>` : ''}`);
 }
 
 function scheduleNotificationEmail(ownerName, title, description, dueDate, reportType, scheduleId) {
@@ -270,7 +270,7 @@ function scheduleNotificationEmail(ownerName, title, description, dueDate, repor
       ${description ? `<div class="cred-row"><span class="cred-label">Description</span><span class="cred-value">${description}</span></div>` : ''}
     </div>
     <a href="${APP_URL}" class="btn">Log in to submit your report →</a>
-    <div class="notice">📎 Log in to SARE Analytics, go to "My Reports", and upload your Excel or CSV file.</div>`);
+    <div class="notice">📎 Log in to SARE Workflow Management System, go to "My Reports", and upload your Excel or CSV file.</div>`);
 }
 
 function relieverAssignedEmail(relieverName, title, ownerName, dueDate) {
@@ -312,7 +312,7 @@ function offboardTransferEmail(replacementName, exitedName, ownerCount, reliever
     <p class="text">Hi ${replacementName}, <strong>${exitedName}</strong> has left the team, and their report schedules have been moved to you.</p>
     <div class="cred-box">${parts.join('')}</div>
     <a href="${APP_URL}" class="btn">View your reports →</a>
-    <div class="notice">📎 Log in to SARE Analytics and check "My Reports" / "Report Schedules" for the full list and upcoming due dates.</div>`);
+    <div class="notice">📎 Log in to SARE Workflow Management System and check "My Reports" / "Report Schedules" for the full list and upcoming due dates.</div>`);
 }
 
 function submissionNotificationEmail(reviewerName, reportTitle, submitterName, submissionId, reportType) {
@@ -324,13 +324,13 @@ function submissionNotificationEmail(reviewerName, reportTitle, submitterName, s
       <div class="cred-row"><span class="cred-label">Report</span><span class="cred-value">${reportTitle}</span></div>
       <div class="cred-row"><span class="cred-label">Submitted by</span><span class="cred-value">${submitterName}</span></div>
     </div>
-    <a href="${APP_URL}" class="btn">View insights in SARE Analytics →</a>`);
+    <a href="${APP_URL}" class="btn">View insights in SARE Workflow Management System →</a>`);
 }
 
 async function sendEmail(to, subject, html) {
   if (!resend) { console.log(`[EMAIL SKIPPED] To: ${to} | Subject: ${subject}`); return { skipped: true }; }
   try {
-    const result = await resend.emails.send({ from: `SARE Analytics <${FROM_EMAIL}>`, to, subject, html });
+    const result = await resend.emails.send({ from: `SARE Workflow Management System <${FROM_EMAIL}>`, to, subject, html });
     console.log(`[EMAIL SENT] To: ${to}`);
     return result;
   } catch(e) { console.error(`[EMAIL FAILED] ${e.message}`); return { error: e.message }; }
@@ -659,7 +659,7 @@ app.post('/api/auth/reset-password-with-code', async (req,res) => {
     const user = await db.findOne({ _id: entry.userId });
     if (!user) return res.status(404).json({ error: 'Account no longer exists' });
     await db.update({ _id: user._id }, { $set: { password: bcrypt.hashSync(newPassword, 10) } });
-    await sendEmail(user.email, 'Your SARE Analytics password has been changed', passwordResetEmail(user.name, user.email, newPassword)).catch(() => {});
+    await sendEmail(user.email, 'Your SARE Workflow Management System password has been changed', passwordResetEmail(user.name, user.email, newPassword)).catch(() => {});
     res.json({ success: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -837,7 +837,7 @@ app.post('/api/team/consultants', auth, async (req,res) => {
       createdById:req.user.id, createdByName:req.user.name
     });
     if (sendWelcomeEmail !== false) {
-      try { await sendEmail(email, 'Welcome to SARE Analytics — your login details', welcomeEmail(name, email, password, 'Consultant', department)); } catch(e) {}
+      try { await sendEmail(email, 'Welcome to the SARE Workflow Management System — your login details', welcomeEmail(name, email, password, 'Consultant', department)); } catch(e) {}
     }
     res.json(cleanConsultant(user));
   } catch(e) { res.status(500).json({ error:e.message }); }
@@ -938,7 +938,7 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
       org:org||'SARE Analytics', active:true, createdAt:new Date()
     });
     if (sendWelcomeEmail !== false) {
-      await sendEmail(email, 'Welcome to SARE Analytics — your login details', welcomeEmail(name, email, password, role||'Analyst', department||'Operations'));
+      await sendEmail(email, 'Welcome to the SARE Workflow Management System — your login details', welcomeEmail(name, email, password, role||'Analyst', department||'Operations'));
     }
     res.json({ ...user, id:user._id, password:undefined, emailSent:!!resend });
   } catch(e) { res.status(500).json({ error:e.message }); }
@@ -962,10 +962,10 @@ app.put('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
     let emailResult = null;
     if (password && password.length >= 8) {
       update.password = bcrypt.hashSync(password,10);
-      emailResult = await sendEmail(user.email, 'Your SARE Analytics password has been reset', passwordResetEmail(user.name, user.email, password));
+      emailResult = await sendEmail(user.email, 'Your SARE Workflow Management System password has been reset', passwordResetEmail(user.name, user.email, password));
     }
     if (user && user.active !== active) {
-      await sendEmail(user.email, `Your SARE Analytics account has been ${active?'activated':'disabled'}`, accountStatusEmail(user.name, active));
+      await sendEmail(user.email, `Your SARE Workflow Management System account has been ${active?'activated':'disabled'}`, accountStatusEmail(user.name, active));
     }
     await db.update({ _id:req.params.id }, { $set:update });
     const emailStatus = emailResult ? (emailResult.skipped ? 'skipped' : emailResult.error ? 'failed' : 'sent') : null;
@@ -991,7 +991,7 @@ app.post('/api/admin/users/:id/reset-password', auth, adminOnly, async (req,res)
     const user = await db.findOne({ _id: req.params.id }, { password:0 });
     if (!user) return res.status(404).json({ error: 'User not found' });
     await db.update({ _id: req.params.id }, { $set: { password: bcrypt.hashSync(password,10) } });
-    const emailResult = await sendEmail(user.email, 'Your SARE Analytics password has been reset', passwordResetEmail(user.name, user.email, password));
+    const emailResult = await sendEmail(user.email, 'Your SARE Workflow Management System password has been reset', passwordResetEmail(user.name, user.email, password));
     const emailStatus = emailResult.skipped ? 'skipped' : emailResult.error ? 'failed' : 'sent';
     res.json({ success:true, emailStatus });
   } catch(e) { res.status(500).json({ error:e.message }); }
@@ -1053,7 +1053,7 @@ app.post('/api/dept/offboard', auth, async (req,res) => {
     await db.update({ _id: userId }, { $set: {
       active: false, exitedAt: new Date(), exitedBy: req.user.id, exitedByName: req.user.name, replacedBy: replacementId
     } });
-    await sendEmail(exitingUser.email, 'Your SARE Analytics account has been disabled', accountStatusEmail(exitingUser.name, false));
+    await sendEmail(exitingUser.email, 'Your SARE Workflow Management System account has been disabled', accountStatusEmail(exitingUser.name, false));
 
     // Move every live schedule where this person was the owner, the reliever, or a
     // reviewer over to the replacement, so nothing is left pointing at someone who can
@@ -1402,9 +1402,9 @@ app.get('/api/submissions/:id/download', auth, async (req,res) => {
 // ── Email test ──────────────────────────────────────────────────────────────
 app.post('/api/admin/test-email', auth, adminOnly, async (req,res) => {
   try {
-    const result = await sendEmail(req.user.email, 'SARE Analytics — email test', emailBase(`
+    const result = await sendEmail(req.user.email, 'SARE Workflow Management System — email test', emailBase(`
       <div class="greeting">Email is working! ✅</div>
-      <p class="text">Your SARE Analytics email system is configured correctly.</p>`));
+      <p class="text">Your SARE Workflow Management System email system is configured correctly.</p>`));
     res.json({ success:true, result });
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
@@ -2762,4 +2762,4 @@ app.get('/api/health', (req,res) => res.json({ status:'ok', version:'9.0.0', ema
 // both versions directly rather than assumed.
 app.get(/.*/, (req,res) => res.sendFile(path.join(__dirname,'public','index.html')));
 
-app.listen(PORT, () => console.log(`SARE Analytics v8 running on http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`SARE Workflow Management System v8 running on http://localhost:${PORT}`));
