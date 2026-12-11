@@ -1391,8 +1391,8 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
                 <span style="color:var(--gray-500)">If everything is red, nothing is.</span>
               </div>
               <div>
-                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">★ Big goals: core + secondary tasks</div>
-                Make the goal a <strong>core task</strong> with a start and end date, then add the <strong>secondary tasks</strong> that deliver it. Your progress is checked against the timeline: done tasks vs time used.
+                <div style="font-weight:700;color:var(--navy);margin-bottom:4px">★ Big goals: core + sprint tasks</div>
+                Make the goal a <strong>core task</strong> with a start and end date, then add the <strong>sprint tasks</strong> that deliver it. Your progress is checked against the timeline: done tasks vs time used.
               </div>
               <div>
                 <div style="font-weight:700;color:var(--navy);margin-bottom:4px">5 · One task, one day, one deliverable</div>
@@ -1430,7 +1430,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
           </div>
           <div id="task-prio-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px"></div>
           <div style="margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-            <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add task</button>
+            <button class="btn-primary" id="add-task-btn" style="width:auto;padding:8px 16px;font-size:12px" onclick="openAddTask()">+ Add sprint task</button>
             <label id="tasks-view-user-wrap" style="display:none;align-items:center;gap:6px;font-size:12px;color:var(--gray-600)">Viewing
               <select id="tasks-view-user" class="form-select" style="width:auto;padding:6px 10px;font-size:12px" onchange="setTaskViewUser(this.value)"></select>
             </label>
@@ -4094,7 +4094,7 @@ function taskCardHtml(t, status, readOnly) {
   window._taskCache=window._taskCache||{}; window._taskCache[t.id]=t;
   return `
     <div style="border:1px solid var(--gray-100);border-left:4px solid ${pm.color};border-radius:8px;padding:9px 10px;background:#fff">
-      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Secondary task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
+      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Sprint task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
         <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
         ${dayLabel ? `<span style="font-size:9.5px;font-weight:700;color:#1B6FE4;background:#EBF5FF;padding:2px 6px;border-radius:10px;white-space:nowrap;flex-shrink:0">${dayLabel}</span>` : ''}
@@ -4133,7 +4133,7 @@ async function deleteTask(id) {
 // not just "sometime this week". Managers additionally get an "Assign to" field
 // to put a task directly on a team member's board.
 
-// ── Core tasks (a bigger goal with a timeline) and their secondary tasks ─────
+// ── Core tasks (a bigger goal with a timeline) and their sprint tasks ─────
 const CORE_STATE_META={
   on_track:{label:'On track',color:'#16A34A',bg:'#F0FDF4'},
   at_risk:{label:'At risk',color:'#D97706',bg:'#FFFBEB'},
@@ -4150,7 +4150,7 @@ async function loadCoreTasks(){
   try{
     const cores=await api('/api/core-tasks'+(viewingOther?'?userId='+encodeURIComponent(taskViewUserId):''));
     window._coreCache={}; cores.forEach(c=>window._coreCache[c.id]=c);
-    if(!cores.length){ el.innerHTML='<div style="font-size:12px;color:var(--gray-500);padding:8px 0">'+(viewingOther?'No core tasks yet.':'No core tasks yet. Add one for a goal that takes more than a day, then plan the secondary tasks that deliver it.')+'</div>'; return; }
+    if(!cores.length){ el.innerHTML='<div style="font-size:12px;color:var(--gray-500);padding:8px 0">'+(viewingOther?'No core tasks yet.':'No core tasks yet. Add one for a goal that takes more than a day, then plan the sprint tasks that deliver it.')+'</div>'; return; }
     const active=cores.filter(c=>!c.completedAt), done=cores.filter(c=>c.completedAt).slice(0,5);
     el.innerHTML=[...active,...done].map(c=>coreCardHtml(c,viewingOther)).join('');
   }catch(e){ el.innerHTML='<div style="color:var(--red);font-size:12px">'+escapeHtml(e.message)+'</div>'; }
@@ -4167,13 +4167,13 @@ function coreCardHtml(c,readOnly){
       <span style="color:var(--gray-500);white-space:nowrap">${t.plannedDate?fmtYmd(t.plannedDate):''}</span></div>`).join('');
   return `<div style="border:1px solid var(--gray-200);border-left:5px solid ${m.color};border-radius:10px;padding:12px 14px;margin-bottom:10px;background:#fff">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
-      <div style="min-width:0;flex:1">
+      <div style="min-width:0;flex:1;cursor:pointer" title="Click to see the progress of all sprint tasks" onclick="toggleCore('${c.id}')">
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px">${priorityFlagHtml(c.priority)}<span style="font-size:10px;font-weight:700;color:${m.color};background:${m.bg};border:1px solid ${m.color}44;padding:1px 9px;border-radius:10px">${m.label}</span><span style="font-size:10.5px;color:var(--gray-500)">📅 ${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)}${p.state==='complete'||p.daysLeft<0?'':` · ${p.daysLeft} day${p.daysLeft===1?'':'s'} left`}</span>${c.assignedByName?`<span style="font-size:10px;color:#D97706">📌 Set by ${escapeHtml(c.assignedByName)}</span>`:''}</div>
-        <div style="font-weight:700;font-size:14px;color:var(--navy);word-break:break-word">${escapeHtml(c.title)}</div>
+        <div style="font-weight:700;font-size:14px;color:var(--navy);word-break:break-word">${open?'▾':'▸'} ${escapeHtml(c.title)}</div>
         <div style="font-size:11.5px;color:#065F46;background:#F0FDF9;border-radius:6px;padding:4px 8px;margin-top:5px"><strong>Impact &amp; value:</strong> ${escapeHtml(c.impact)}</div>
       </div>
       ${readOnly?'':`<div style="display:flex;gap:6px;flex-wrap:wrap">
-        ${c.completedAt?`<button class="tbl-btn" onclick="completeCore('${c.id}',false)">↺ Reopen</button>`:`<button class="tbl-btn" onclick="openAddTask('${c.id}')">+ Secondary task</button><button class="tbl-btn" style="${p.readyToComplete?'background:#16A34A;color:#fff;border-color:#16A34A':''}" onclick="completeCore('${c.id}',true)">✓ Mark complete</button>`}
+        ${c.completedAt?`<button class="tbl-btn" onclick="completeCore('${c.id}',false)">↺ Reopen</button>`:`<button class="tbl-btn" onclick="openAddTask('${c.id}')">+ Sprint task</button><button class="tbl-btn" style="${p.readyToComplete?'background:#16A34A;color:#fff;border-color:#16A34A':''}" onclick="completeCore('${c.id}',true)">✓ Mark complete</button>`}
         <button class="tbl-btn" onclick="openEditCore('${c.id}')">✎</button><button class="tbl-btn red" onclick="deleteCore('${c.id}')">🗑</button></div>`}
     </div>
     <div style="margin-top:10px">
@@ -4182,14 +4182,40 @@ function coreCardHtml(c,readOnly){
         <div title="Time used: ${p.timePct}%" style="position:absolute;left:${p.timePct}%;top:-4px;width:2px;height:20px;background:#0b1929;opacity:.7"></div>
       </div>
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--gray-600);margin-top:5px">
-        <span><strong>${p.progressPct}%</strong> done · ${p.done}/${p.total} secondary task${p.total===1?'':'s'}${p.inProgress?` · ${p.inProgress} in progress`:''}</span>
+        <span><strong>${p.progressPct}%</strong> done · ${p.done}/${p.total} sprint task${p.total===1?'':'s'}${p.inProgress?` · ${p.inProgress} in progress`:''}</span>
         <span>│ marks time used: <strong>${p.timePct}%</strong></span>
       </div>
-      <div style="font-size:11.5px;color:${m.color};font-weight:600;margin-top:3px">${escapeHtml(p.message)}${p.readyToComplete?' All secondary tasks are done — mark the core task complete.':''}</div>
+      <div style="font-size:11.5px;color:${m.color};font-weight:600;margin-top:3px">${escapeHtml(p.message)}${p.readyToComplete?' All sprint tasks are done — mark the core task complete.':''}</div>
     </div>
-    <div style="margin-top:6px"><a href="#" onclick="coreOpen['${c.id}']=!coreOpen['${c.id}'];loadCoreTasks();return false" style="font-size:11px;color:var(--blue);font-weight:600;text-decoration:none">${open?'▾ Hide':'▸ Show'} secondary tasks (${p.total})</a>
-      ${open?`<div style="margin-top:6px">${secs||'<div style="font-size:11.5px;color:var(--gray-500);padding:4px 0">No secondary tasks yet.</div>'}</div>`:''}</div>
+    <div style="margin-top:6px"><a href="#" onclick="toggleCore('${c.id}');return false" style="font-size:11px;color:var(--blue);font-weight:600;text-decoration:none">${open?'▾ Hide':'▸ Show'} sprint task progress (${p.total})</a>
+      ${open?corePanelHtml(c):''}</div>
   </div>`;
+}
+function toggleCore(id){ coreOpen[id]=!coreOpen[id]; loadCoreTasks(); }
+// The detail shown when a core task is opened: how every sprint task under it is progressing.
+function corePanelHtml(c){
+  const p=c.progress, list=c.secondaries||[];
+  const cnt={todo:0,in_progress:0,done:0}; list.forEach(t=>{ if(cnt[t.status]!==undefined) cnt[t.status]++; });
+  const tot=list.length||1, pc=k=>Math.round(cnt[k]/tot*100);
+  const effort=list.reduce((a,t)=>a+(Number(t.effortHours)||0),0), effortDone=list.filter(t=>t.status==='done').reduce((a,t)=>a+(Number(t.effortHours)||0),0);
+  const today=toDateInputValue(new Date());
+  const stLabel={todo:'To do',in_progress:'In progress',done:'Done'}, stColor={todo:'#9CA3AF',in_progress:'#D97706',done:'#16A34A'};
+  const rows=list.map(t=>{const late=t.status!=='done'&&t.plannedDate&&t.plannedDate<today;
+    return `<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;padding:6px 0;border-top:1px dashed var(--gray-200)">
+      <span style="width:8px;height:8px;border-radius:50%;background:${stColor[t.status]||'#9CA3AF'};flex-shrink:0"></span>
+      <span style="flex:1;min-width:0;word-break:break-word;${t.status==='done'?'text-decoration:line-through;color:var(--gray-500)':''}">${escapeHtml(t.title)}</span>
+      ${priorityFlagHtml(t.priority)}
+      <span style="font-size:10px;font-weight:700;color:${stColor[t.status]};white-space:nowrap">${stLabel[t.status]||t.status}</span>
+      ${t.effortHours?`<span style="color:var(--gray-500);white-space:nowrap">${t.effortHours}h</span>`:''}
+      <span style="color:${late?'#DC2626':'var(--gray-500)'};white-space:nowrap;font-weight:${late?700:400}">${t.plannedDate?fmtYmd(t.plannedDate):''}${late?' · late':''}</span></div>`;}).join('');
+  return `<div style="margin-top:8px;background:var(--gray-50);border-radius:8px;padding:10px 12px">
+    <div style="font-size:11px;font-weight:700;color:var(--navy);margin-bottom:6px">Sprint task progress — ${p.done} of ${p.total} done</div>
+    ${list.length?`<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--gray-200)">
+      <div style="width:${pc('done')}%;background:#16A34A"></div><div style="width:${pc('in_progress')}%;background:#D97706"></div></div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:10.5px;color:var(--gray-600);margin:6px 0 4px">
+        <span><b style="color:#16A34A">●</b> Done ${cnt.done}</span><span><b style="color:#D97706">●</b> In progress ${cnt.in_progress}</span><span><b style="color:#9CA3AF">●</b> To do ${cnt.todo}</span>
+        ${effort?`<span>⏱ ${effortDone}h of ${effort}h effort done</span>`:''}</div>${rows}`
+    :'<div style="font-size:11.5px;color:var(--gray-500)">No sprint tasks yet — add the first one with “+ Sprint task”.</div>'}</div>`;
 }
 async function openAddCore(){
   const canAssign=!!window._canSeeManagerFeatures;
@@ -4197,7 +4223,7 @@ async function openAddCore(){
   if(canAssign){ try{ const data=await api('/api/dept/members?scope=mine'); teamOptions=data.filter(m=>m.id!==USER?.id&&m.active!==false).map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join(''); }catch{} }
   const today=toDateInputValue(new Date());
   document.getElementById('modal-title').textContent='Add a core task';
-  document.getElementById('modal-sub').textContent='A bigger goal with a timeline. You will add its secondary tasks after.';
+  document.getElementById('modal-sub').textContent='A bigger goal with a timeline. You will add its sprint tasks after.';
   document.getElementById('modal-error').style.display='none';
   document.getElementById('modal-body').innerHTML=`
     <div class="form-group"><label class="form-label">Core task — the goal you will deliver</label><input class="form-input" id="core-title" type="text" placeholder="e.g. Close FY2026 books with a clean audit file"></div>
@@ -4241,7 +4267,7 @@ async function submitCore(id){
   try{
     const body={title,impact,startDate,endDate,priority}; if(ownerId) body.ownerId=ownerId;
     await api(id?'/api/core-tasks/'+id:'/api/core-tasks',id?'PUT':'POST',body);
-    closeModal(); toast(id?'✅ Core task updated':(ownerId?'✅ Core task assigned':'✅ Core task added — now add its secondary tasks'));
+    closeModal(); toast(id?'✅ Core task updated':(ownerId?'✅ Core task assigned':'✅ Core task added — now add its sprint tasks'));
     if(!ownerId) loadCoreTasks();
   }catch(e){ err(e.message); }
 }
@@ -4250,7 +4276,7 @@ async function completeCore(id,complete){
 }
 async function deleteCore(id){
   const c=(window._coreCache||{})[id];
-  if(!confirm('Delete the core task "'+(c?c.title:'')+'"? Its secondary tasks stay on your board as ordinary tasks.')) return;
+  if(!confirm('Delete the core task "'+(c?c.title:'')+'"? Its sprint tasks stay on your board as ordinary tasks.')) return;
   try{ const res=await api('/api/core-tasks/'+id,'DELETE'); if(res.pending) toast(res.message||'Deletion requires manager approval — request sent.'); loadCoreTasks(); }
   catch(e){ toast('⚠ '+e.message); }
 }
@@ -4265,10 +4291,6 @@ function pickTaskPriority(k){
   box.querySelectorAll('button').forEach(b=>{const m=TASK_PRIORITY_META[b.dataset.k];const on=b.dataset.k===k;b.style.borderColor=on?m.color:'var(--gray-200)';b.style.background=on?m.bg:'#fff';});
 }
 async function openAddTask(presetCoreId) {
-  if (!presetCoreId && taskWeekIsLocked(taskWeekOffset)) {
-    toast("⚠ This week is already over — switch to the current week or a later one to plan a task.");
-    return;
-  }
   const canAssign = !!window._canSeeManagerFeatures;
   let teamOptions = '';
   if (canAssign) {
@@ -4278,49 +4300,61 @@ async function openAddTask(presetCoreId) {
         .map(m => `<option value="${m.userId}">${escapeHtml(m.name)}</option>`).join('');
     } catch {}
   }
-  const monday = mondayOfWeek(dateForWeekOffset(taskWeekOffset));
-  const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
-  const today = new Date(); today.setHours(0,0,0,0);
-  // The earliest pickable day is whichever is later: the Monday of the displayed
-  // week, or today — so within the current week, yesterday and earlier aren't
-  // offered at all, matching the server's historical-day lock.
-  const earliestPickable = today > monday ? today : monday;
-  const defaultDate = (today >= monday && today <= sunday) ? today : monday;
-
   let myCores = [];
   try { myCores = (await api('/api/core-tasks')).filter(c => !c.completedAt); } catch {}
+  window._addTaskCores = myCores;
   const presetCore = presetCoreId ? myCores.find(c => c.id === presetCoreId) : null;
-  document.getElementById('modal-title').textContent = presetCore ? 'Add a secondary task' : 'Add a task';
-  document.getElementById('modal-sub').textContent = presetCore ? ('Under core task: '+presetCore.title) : 'For the week of '+weekLabelForOffset(taskWeekOffset)+'.';
+  document.getElementById('modal-title').textContent = 'Add a sprint task';
+  document.getElementById('modal-sub').textContent = presetCore ? ('Under core task: '+presetCore.title) : 'Every sprint task is anchored to a core task.';
   document.getElementById('modal-error').style.display = 'none';
   document.getElementById('modal-body').innerHTML = `
-    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Write the <strong>result</strong>, state its <strong>impact and value</strong>, estimate the <strong>effort</strong>, then flag it honestly. (Full guide above the board.)</div>
-    ${myCores.length ? `<div class="form-group"><label class="form-label">Part of a core task? <span style="font-weight:400;color:var(--gray-400)">(makes this a secondary task)</span></label><select class="form-select" id="task-core" onchange="onTaskCoreChange()"><option value="">— No, a standalone task —</option>${myCores.map(c=>`<option value="${c.id}" data-start="${c.startDate}" data-end="${c.endDate}" ${presetCore&&presetCore.id===c.id?'selected':''}>★ ${escapeHtml(c.title)} (${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)})</option>`).join('')}</select></div>` : ''}
-    <div class="form-group"><label class="form-label">Task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
+    <div style="font-size:11px;color:var(--gray-600);background:var(--gray-50);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.5">📘 Choose the <strong>core task</strong> this delivers, write the <strong>result</strong>, state its <strong>impact and value</strong>, estimate the <strong>effort</strong> and flag the <strong>priority</strong>.</div>
+    ${canAssign ? `<div class="form-group"><label class="form-label">Assign to</label><select class="form-select" id="task-owner" onchange="reloadCoresForOwner()"><option value="">Myself</option>${teamOptions}</select></div>` : ''}
+    <div class="form-group"><label class="form-label">Core task <span style="color:var(--red)">*</span></label><select class="form-select" id="task-core" onchange="onTaskCoreChange()"></select><div id="task-core-note" style="font-size:10.5px;color:var(--gray-500);margin-top:3px"></div></div>
+    <div class="form-group"><label class="form-label">Sprint task — the result you will deliver</label><input class="form-input" id="task-title" type="text" placeholder="e.g. Reconcile June accruals so July close is clean"></div>
     <div class="form-group"><label class="form-label">Impact and value</label><input class="form-input" id="task-impact" type="text" placeholder="e.g. Avoids a KES 150k double-accrual; Finance closes on time"></div>
     <div style="display:flex;gap:10px">
       <div class="form-group" style="flex:1"><label class="form-label">Estimated effort (hours)</label><input class="form-input" id="task-effort" type="number" min="0" step="0.25" placeholder="e.g. 3"></div>
       <div class="form-group" style="flex:2"><label class="form-label">Priority</label>${priorityPickerHtml('')}</div>
     </div>
     <div class="form-group"><label class="form-label">Details (optional)</label><input class="form-input" id="task-desc" type="text" placeholder="Any extra context"></div>
-    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date" value="${toDateInputValue(defaultDate)}" min="${toDateInputValue(earliestPickable)}" max="${toDateInputValue(sunday)}"></div>
-    <div style="font-size:10.5px;color:var(--gray-400);margin:-8px 0 10px">Only today or a day ahead can be planned — days already gone are locked.</div>
+    <div class="form-group"><label class="form-label">Day</label><input type="date" class="form-input" id="task-date"></div>
+    <div style="font-size:10.5px;color:var(--gray-400);margin:-8px 0 10px">The day must fall within the core task's start and end dates, and cannot be a day already gone.</div>
     <div class="form-group"><label class="form-label">Status</label><select class="form-select" id="task-status"><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="done">Done</option></select></div>
-    ${canAssign ? `<div class="form-group"><label class="form-label">Assign to</label><select class="form-select" id="task-owner"><option value="">Myself</option>${teamOptions}</select></div>` : ''}
   `;
   document.getElementById('modal-footer').innerHTML = `<button class="btn-secondary" onclick="closeModal()">Cancel</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="submitAddTask()">Add task</button>`;
   document.getElementById('modal-overlay').style.display = 'flex';
-  if (presetCore) onTaskCoreChange();
+  fillCoreSelect(myCores, presetCoreId);
+}
+function fillCoreSelect(cores, presetId) {
+  const sel = document.getElementById('task-core'), note = document.getElementById('task-core-note'); if (!sel) return;
+  window._addTaskCores = cores;
+  if (!cores.length) {
+    sel.innerHTML = '<option value="">— No core task yet —</option>';
+    note.innerHTML = '<span style="color:var(--red)">There is no open core task to anchor this to. Close this and use “+ Add core task” first.</span>';
+  } else {
+    sel.innerHTML = '<option value="">— Choose a core task —</option>' + cores.map(c => `<option value="${c.id}" data-start="${c.startDate}" data-end="${c.endDate}" ${presetId===c.id?'selected':''}>★ ${escapeHtml(c.title)} (${fmtYmd(c.startDate)} → ${fmtYmd(c.endDate)})</option>`).join('');
+    note.textContent = '';
+  }
+  onTaskCoreChange();
+}
+async function reloadCoresForOwner() {
+  const ownerId = document.getElementById('task-owner')?.value;
+  try {
+    const cores = (await api('/api/core-tasks' + (ownerId ? '?userId=' + encodeURIComponent(ownerId) : ''))).filter(c => !c.completedAt);
+    fillCoreSelect(cores);
+    if (ownerId && !cores.length) document.getElementById('task-core-note').innerHTML = '<span style="color:var(--red)">This person has no open core task. Assign them one first with “+ Add core task”.</span>';
+  } catch (e) { toast('⚠ ' + e.message); }
 }
 // Choosing a core task limits the day picker to that core task's start–end window.
 function onTaskCoreChange() {
   const sel = document.getElementById('task-core'), date = document.getElementById('task-date'); if (!sel || !date) return;
   const opt = sel.options[sel.selectedIndex];
-  if (!opt || !opt.value) { return; }
+  if (!opt || !opt.value) { date.value = ''; date.removeAttribute('min'); date.removeAttribute('max'); return; }
   const today = toDateInputValue(new Date());
   const min = opt.dataset.start > today ? opt.dataset.start : today;
   date.min = min; date.max = opt.dataset.end;
-  if (date.value < min) date.value = min;
+  if (!date.value || date.value < min) date.value = min;
   if (date.value > opt.dataset.end) date.value = opt.dataset.end;
 }
 
@@ -4357,6 +4391,7 @@ async function submitAddTask() {
   const priority = document.getElementById('task-prio-picker').dataset.value;
   const modalErr = m => { document.getElementById('modal-error').textContent = m; document.getElementById('modal-error').style.display = 'block'; };
   if (!title) return modalErr('Title is required');
+  if (!document.getElementById('task-core')?.value) return modalErr('Choose the core task this sprint task belongs to');
   if (impact.length < 5) return modalErr('Fill in the Impact and value — what result will this deliver for the company?');
   if (!priority) return modalErr('Choose a priority flag: Urgent, Important or Good to do');
   const status = document.getElementById('task-status').value;
@@ -4366,7 +4401,7 @@ async function submitAddTask() {
   if (!title) { document.getElementById('modal-error').textContent = 'Title is required'; document.getElementById('modal-error').style.display = 'block'; return; }
   try {
     const body = { title, description, status, priority, impact, weekKey: weekKeyForOffset(taskWeekOffset) };
-    const coreSel = document.getElementById('task-core'); if (coreSel && coreSel.value) body.coreId = coreSel.value;
+    body.coreId = document.getElementById('task-core').value;
     if (effortHours !== '') body.effortHours = Number(effortHours);
     if (plannedDate) body.plannedDate = plannedDate;
     if (ownerId) body.ownerId = ownerId;
