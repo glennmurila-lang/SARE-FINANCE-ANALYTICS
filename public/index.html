@@ -703,6 +703,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <button class="sidebar-btn" id="sb-leave-btn" onclick="toggleMyLeave()">🌴 Go on leave</button>
       </div>
       <div class="sidebar-action-btns" style="margin-top:6px">
+        <button class="sidebar-btn" style="width:100%" onclick="openBreak()">🧠 Feeling tired? Take a break</button>
+      </div>
+      <div class="sidebar-action-btns" style="margin-top:6px">
         <button class="sidebar-btn" onclick="doLogout()">Sign out</button>
       </div>
     </div>
@@ -4688,6 +4691,46 @@ async function submitDelegateTask(id){
   if(!coreId) { err.textContent='Choose one of their core tasks'; err.style.display='block'; return; }
   try{ await api('/api/tasks/'+id+'/delegate','POST',{userId,coreId,plannedDate,note}); closeModal(); toast('⇢ Task delegated'); loadMyTasksBoard(); }
   catch(e){ err.textContent=e.message; err.style.display='block'; }
+}
+
+
+// ── Take a break: brain teasers ─────────────────────────────────────────────
+const BREAK_TEASERS=[
+ {t:'Numbers',q:'A notebook and a pen cost 110 together. The notebook costs 100 more than the pen. How much is the pen?',h:'It is not 10.',a:'5. The notebook is 105, the pen 5, total 110.'},
+ {t:'Numbers',q:'What is the next number: 2, 6, 12, 20, 30, ?',h:'Look at the gaps between the numbers.',a:'42. The gaps grow by 2 each time (4, 6, 8, 10, 12).'},
+ {t:'Numbers',q:'If 5 machines make 5 items in 5 minutes, how long do 100 machines take to make 100 items?',h:'How long does one machine take for one item?',a:'5 minutes. Each machine makes one item in 5 minutes.'},
+ {t:'Numbers',q:'You invest 1,000 and it drops 50%. What percentage gain do you need to get back to 1,000?',h:'Work from 500, not from 1,000.',a:'100%. 500 needs to double.'},
+ {t:'Finance',q:'A company has sales of 200, costs of 150 and tax of 20% on profit. What is the profit after tax?',h:'Find profit before tax first.',a:'40. Profit before tax is 50, tax is 10.'},
+ {t:'Finance',q:'A price goes up 20% and then down 20%. Is it higher, lower or the same as the start?',h:'Try it with 100.',a:'Lower. 100 becomes 120, then 96.'},
+ {t:'Finance',q:'You earn 10% a year, compounded. Roughly how many years to double your money?',h:'There is a well known rule of thumb using 72.',a:'About 7 years (72 divided by 10 is 7.2).'},
+ {t:'Finance',q:'Revenue falls from 400 to 300. By what percentage did it fall?',h:'Divide the drop by where you started.',a:'25%. The drop of 100 is a quarter of 400.'},
+ {t:'Logic',q:'Three boxes are labelled Apples, Oranges and Mixed. All labels are wrong. You may take one fruit from one box. Which box do you pick from to fix every label?',h:'Pick the box whose label cannot be right in the most useful way.',a:'The box labelled Mixed. Whatever comes out tells you what it really is, and the other two follow by elimination.'},
+ {t:'Logic',q:'A man looks at a photo and says: "Brothers and sisters I have none, but that man\'s father is my father\'s son." Who is in the photo?',h:'Who is "my father\'s son" if you have no brothers?',a:'His own son.'},
+ {t:'Logic',q:'You are in a race and overtake the person in second place. What place are you in?',h:'Think about who you replace.',a:'Second place.'},
+ {t:'Logic',q:'Two doors: one leads to safety, one to danger. One guard always lies, one always tells the truth. You can ask one question. What do you ask?',h:'Ask about what the other guard would say.',a:'Ask either guard: "Which door would the other guard say is safe?" Then take the opposite door.'},
+ {t:'Words',q:'What has keys but opens no locks, and space but no room?',h:'You are probably touching one.',a:'A keyboard.'},
+ {t:'Words',q:'The more you take, the more you leave behind. What am I?',h:'Think of a walk.',a:'Footsteps.'},
+ {t:'Words',q:'What word becomes shorter when you add two letters to it?',h:'Say it out loud once you have the idea.',a:'Short. Add "er" and you get "shorter".'},
+ {t:'Words',q:'What can travel the world while staying in a corner?',h:'Look at the top right of an envelope.',a:'A stamp.'}
+];
+let _breakI=-1,_breakTopic='All';
+function openBreak(){ _breakI=-1; breakNext(); document.getElementById('modal-overlay').style.display='flex'; }
+function breakNext(){
+  const pool=BREAK_TEASERS.map((x,i)=>i).filter(i=>_breakTopic==='All'||BREAK_TEASERS[i].t===_breakTopic);
+  let i; do{ i=pool[Math.floor(Math.random()*pool.length)]; }while(pool.length>1&&i===_breakI); _breakI=i;
+  const x=BREAK_TEASERS[i];
+  document.getElementById('modal-title').textContent='🧠 Take a few minutes';
+  document.getElementById('modal-sub').textContent='Step away from the screen work. Pick a topic and give it a go.';
+  document.getElementById('modal-error').style.display='none';
+  document.getElementById('modal-body').innerHTML=`
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${['All','Numbers','Finance','Logic','Words'].map(t=>`<button class="tbl-btn" style="${t===_breakTopic?'background:var(--navy);color:#fff;border-color:var(--navy)':''}" onclick="_breakTopic='${t}';breakNext()">${t}</button>`).join('')}</div>
+    <div style="background:var(--gray-50);border-radius:10px;padding:14px 16px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--gray-500);margin-bottom:6px">${x.t}</div>
+      <div style="font-size:14px;line-height:1.55;color:var(--navy);font-weight:600">${escapeHtml(x.q)}</div>
+      <div id="brk-hint" style="display:none;font-size:12.5px;color:#92400E;margin-top:10px">💡 ${escapeHtml(x.h)}</div>
+      <div id="brk-ans" style="display:none;font-size:13px;color:#166534;margin-top:10px;font-weight:600">✓ ${escapeHtml(x.a)}</div></div>
+    <div style="font-size:12px;color:var(--gray-600);margin-top:14px">More free games, in a new tab: <a href="https://www.sudoku.com" target="_blank" rel="noopener">Sudoku</a> · <a href="https://play2048.co" target="_blank" rel="noopener">2048</a> · <a href="https://lichess.org/training" target="_blank" rel="noopener">Chess puzzles</a></div>
+    <div style="font-size:11.5px;color:var(--gray-500);margin-top:8px">Also worth doing: stand up, drink some water and look out of a window for a minute.</div>`;
+  document.getElementById('modal-footer').innerHTML=`<button class="btn-secondary" onclick="closeModal()">Back to work</button><button class="btn-secondary" onclick="document.getElementById('brk-hint').style.display='block'">Hint</button><button class="btn-secondary" onclick="document.getElementById('brk-ans').style.display='block'">Show answer</button><button class="btn-primary" style="width:auto;padding:9px 20px" onclick="breakNext()">Another one</button>`;
 }
 
 function priorityPickerHtml(current){
