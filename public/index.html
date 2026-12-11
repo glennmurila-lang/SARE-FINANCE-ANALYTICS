@@ -495,6 +495,9 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
 .chat-drop-zone{border:2px dashed var(--gray-200);border-radius:12px;padding:24px;text-align:center;cursor:pointer;margin:14px 18px;transition:all 0.2s}
 .chat-drop-zone:hover,.chat-drop-zone.drag{border-color:var(--blue);background:var(--blue-light)}
 @media(max-width:900px){.chat-layout{grid-template-columns:1fr;height:auto}.chat-sidebar{max-height:200px}}
+.profile-btn .user-name{color:#fff!important}
+.profile-btn .user-role-label{color:rgba(255,255,255,0.75)!important}
+@media(max-width:700px){.profile-btn>div:last-child{display:none!important}.profile-btn{padding:4px!important}}
 </style>
 </head>
 <body>
@@ -692,10 +695,6 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
       </div>
     </div>
     <div class="sidebar-footer">
-      <div class="user-chip" onclick="gotoView('profile')" style="cursor:pointer" title="View my profile">
-        <div class="user-avatar" id="sb-avatar">U</div>
-        <div><div class="user-name" id="sb-name">User</div><div class="user-role-label" id="sb-role">—</div></div>
-      </div>
       <div id="sb-leave-badge" style="display:none;margin:0 0 8px;padding:6px 10px;background:rgba(217,119,6,0.18);border:1px solid rgba(217,119,6,0.4);border-radius:6px;font-size:11px;color:#FBBF24;text-align:center">🌴 You're marked as on leave</div>
       <div class="sidebar-action-btns">
         <button class="sidebar-btn" onclick="openChangePassword()">🔑 Password</button>
@@ -716,6 +715,10 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
         <button class="topbar-btn" onclick="exportAnalysis()" title="Export as PDF">⬇ <span>Export PDF</span></button>
         <button class="topbar-btn" id="recalc-btn" style="display:none" onclick="recalculateCurrentAnalysis()" title="Force a fresh recalculation (bypasses cache)">🔄 Recalculate</button>
         <button class="topbar-btn primary" id="new-btn" style="display:none" onclick="gotoView('upload')">+ New Analysis</button>
+        <button class="topbar-btn profile-btn" onclick="gotoView('profile')" title="My Profile" style="display:flex;align-items:center;gap:9px;padding:4px 12px 4px 5px">
+          <div class="user-avatar" id="sb-avatar" style="width:28px;height:28px;font-size:11px">U</div>
+          <div style="text-align:left;line-height:1.2"><div class="user-name" id="sb-name" style="font-size:12px;font-weight:700">User</div><div class="user-role-label" id="sb-role" style="font-size:10px">—</div></div>
+        </button>
       </div>
     </div>
     <div class="content-body">
