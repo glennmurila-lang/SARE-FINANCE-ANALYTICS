@@ -522,11 +522,11 @@ function escapeRegex(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 // still has to come from an explicit, time-boxed access grant (see
 // getGrantedDepartments), same as before; canSeeAllDepts only ever broadens a
 // *non-admin* role's reach.
+// Access comes from the person's TITLE (its access level), never from their job role:
+// only the Executive level sees across departments. Everyone else — whatever their role
+// is called — sees their own department (plus any access grant, for admins).
 async function hasOrgWideVisibility(user) {
-  if (isRealExec(user)) return true;
-  if (isAdminUser(user)) return false;
-  const roleDoc = await rolesDb.findOne({ name: { $regex: new RegExp(`^${escapeRegex(user.role || '')}$`, 'i') } });
-  return !!(roleDoc && roleDoc.canSeeAllDepts === true);
+  return isRealExec(user);
 }
 async function getGrantedDepartments(user) {
   if (!isAdminUser(user)) return [];
@@ -709,9 +709,8 @@ app.get('/api/users/me', auth, async (req,res) => {
     // Spell out WHY someone sees one department or all of them, since the access
     // level label alone ("own department") can be overridden by the role's
     // "All depts" setting — the two live on different Admin pages.
-    let visibility = { scope: 'own', reason: 'Your access level limits you to your own department.' };
-    if (isRealExec(user)) visibility = { scope: 'all', reason: 'Your access level is Executive, which covers every department.' };
-    else if (await hasOrgWideVisibility(user)) visibility = { scope: 'all', reason: `Your role "${user.role}" is set to "All depts" in Admin > Roles, which overrides the department limit of your access level.` };
+    let visibility = { scope: 'own', reason: `Your title${user.title?' ('+user.title+')':''} gives you access to your own department only.` };
+    if (isRealExec(user)) visibility = { scope: 'all', reason: `Your title${user.title?' ('+user.title+')':''} is Executive level, which covers every department.` };
     res.json({
       visibility,
       id: user._id, name: user.name, email: user.email, role: effectiveRole(user), jobRole: user.role,
