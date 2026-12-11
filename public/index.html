@@ -1414,6 +1414,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             </div>
             <div id="core-tasks-list"></div>
           </div>
+          <div id="task-late-banner"></div>
           <div class="card" style="margin-bottom:14px" id="task-calendar-card">
             <div class="card-title" style="margin-bottom:2px">🗓 Workload calendar <span style="font-weight:500;color:var(--gray-500);font-size:11px">· hours planned per day, 8h limit</span></div>
             <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px">Click a day to see what is planned on it. A day holds at most 8 hours. <span id="cal-connect-hint"><a href="#" onclick="gotoView('profile');return false" style="color:var(--blue);font-weight:600">📅 Connect your Outlook calendar</a> to see meetings here.</span></div>
@@ -1465,6 +1466,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:#dceffe;color:var(--gra
             <div id="tasktrend-empty-team" style="display:none;text-align:center;padding:24px;color:var(--gray-400);font-size:12px">Not enough planned tasks yet to chart a trend.</div>
             <div class="chart-wrap" id="tasktrend-wrap-team" style="height:200px"><canvas id="chart-tasktrend-team" role="img" aria-label="Team task completion trend">Task completion trend.</canvas></div>
           </div>
+          <div id="team-heatmap"></div>
           <div id="tasks-team-summary"></div>
           <div id="tasks-team-detail" style="margin-top:14px"></div>
         </div>
@@ -4057,7 +4059,7 @@ async function loadMyTasksBoard() {
       ? `${summary.planned} planned · ${summary.completionRate===null?'—':summary.completionRate+'%'} completed on time${summary.delayed?` · <span style="color:#991B1B;font-weight:700">${summary.delayed} delayed</span>`:''}${viewingOther?' · <i>read-only</i>':''}`
       : '';
     renderPriorityBar(tasks); renderStatusBar(tasks);
-    loadWorkloadCalendar();
+    loadWorkloadCalendar(); renderLateBanner(tasks);
     board.style.gridTemplateColumns = taskStatusFilter === 'all' ? 'repeat(3,1fr)' : '1fr';
     board.innerHTML = TASK_COLUMNS.map(([status,label,color]) => {
       if (taskStatusFilter !== 'all' && taskStatusFilter !== status) return '';
@@ -4112,7 +4114,7 @@ function taskCardHtml(t, status, readOnly) {
   window._taskCache=window._taskCache||{}; window._taskCache[t.id]=t;
   return `
     <div style="border:1px solid var(--gray-100);border-left:4px solid ${pm.color};border-radius:8px;padding:9px 10px;background:#fff">
-      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Sprint task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
+      <div style="margin-bottom:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">${priorityFlagHtml(t.priority)}${(t.rolledFrom&&t.rolledFrom.length)?`<span title="Moved forward ${t.rolledFrom.length} time(s)" style="font-size:9.5px;font-weight:700;color:#B45309;background:#FFFBEB;padding:1px 7px;border-radius:10px">↷ moved ${t.rolledFrom.length}×</span>`:''}${t.coreId&&window._coreCache&&window._coreCache[t.coreId]?`<span title="Sprint task of this core task" style="font-size:9.5px;font-weight:700;color:#4338CA;background:#EEF2FF;padding:1px 7px;border-radius:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">★ ${escapeHtml(window._coreCache[t.coreId].title)}</span>`:''}${t.effortHours!=null?`<span title="Estimated effort" style="font-size:9.5px;font-weight:700;color:var(--gray-600);background:var(--gray-100);padding:1px 7px;border-radius:10px">⏱ ${t.effortHours}h</span>`:''}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
         <div style="font-weight:600;font-size:12.5px;color:var(--navy);word-break:break-word">${escapeHtml(t.title)}</div>
         ${dayLabel ? `<span style="font-size:9.5px;font-weight:700;color:#1B6FE4;background:#EBF5FF;padding:2px 6px;border-radius:10px;white-space:nowrap;flex-shrink:0">${dayLabel}</span>` : ''}
@@ -4124,7 +4126,7 @@ function taskCardHtml(t, status, readOnly) {
         <div style="display:flex;gap:4px">
           ${others.map(s => `<button class="btn-secondary" style="width:auto;padding:3px 7px;font-size:10px" onclick="moveTask('${t.id}','${s}')" title="Move to ${TASK_COLUMNS.find(c=>c[0]===s)[1]}">${s==='todo'?'↺':s==='in_progress'?'▶':'✓'}</button>`).join('')}
         </div>
-        <span><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openEditTask('${t.id}')" title="Edit priority, impact and effort">✎</button><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button></span>
+        <span>${(!readOnly&&status!=='done'&&t.plannedDate)?`<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="rollTask('${t.id}')" title="Move to the next day with room">↷</button>`:''}<button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="openEditTask('${t.id}')" title="Edit priority, impact and effort">✎</button><button style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:13px" onclick="deleteTask('${t.id}')" title="Delete">🗑</button></span>
       </div>`}
     </div>`;
 }
@@ -4527,6 +4529,63 @@ async function startMeetingAlerts(force){
 }
 function stopMeetingAlerts(){ if(_alertTimer){ clearInterval(_alertTimer); _alertTimer=null; } _todayMeetings=[]; }
 
+
+// ── Roll tasks forward ───────────────────────────────────────────────────────
+function lateTasks(tasks){ const today=toDateInputValue(new Date()); return tasks.filter(t=>t.status!=='done'&&t.plannedDate&&t.plannedDate<today); }
+async function rollTask(id){
+  try{ const r=await api('/api/tasks/'+id+'/roll','POST',{}); toast('↷ Moved to '+new Date(r.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short'})); loadMyTasksBoard(); }
+  catch(e){ toast('⚠ '+e.message); }
+}
+async function rollAllLate(){
+  const list=(window._lateList||[]).slice().sort((a,b)=>(TASK_PRIORITY_ORDER[a.priority]??2)-(TASK_PRIORITY_ORDER[b.priority]??2));
+  let ok=0, failed=[];
+  for(const t of list){ try{ await api('/api/tasks/'+t.id+'/roll','POST',{}); ok++; }catch(e){ failed.push(t.title+' — '+e.message); } }
+  toast(ok?`↷ Moved ${ok} task${ok===1?'':'s'} forward`+(failed.length?`, ${failed.length} could not fit`:''):'⚠ '+(failed[0]||'Nothing to move'));
+  if(failed.length) alert('These could not be moved:\n\n'+failed.join('\n'));
+  loadMyTasksBoard();
+}
+function renderLateBanner(tasks){
+  const el=document.getElementById('task-late-banner'); if(!el) return;
+  window._lateList=taskViewUserId?[]:lateTasks(tasks);
+  const n=window._lateList.length;
+  el.innerHTML=n?`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:#92400E"><span>⏰ <b>${n} task${n===1?' is':'s are'} past ${n===1?'its':'their'} day</b> and not done. Urgent ones go first.</span><button class="btn-secondary" style="width:auto;padding:5px 12px;font-size:11px" onclick="rollAllLate()">↷ Move ${n===1?'it':'them'} to the next free day${n===1?'':'s'}</button></div>`:'';
+}
+
+// ── Team workload heatmap (managers) ────────────────────────────────────────
+let heatWeekOffset=0, heatData=null;
+function mondayOf(d){ const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x; }
+async function loadTeamHeatmap(){
+  const el=document.getElementById('team-heatmap'); if(!el) return;
+  const start=mondayOf(new Date()); start.setDate(start.getDate()+heatWeekOffset*14);
+  try{ heatData=await api('/api/tasks/team-load?from='+toDateInputValue(start)+'&days=14'); renderTeamHeatmap(); }
+  catch(e){ el.innerHTML=''; }
+}
+function shiftHeat(n){ heatWeekOffset+=n; loadTeamHeatmap(); }
+function heatColor(h,cap){ if(!h) return ['#fff','var(--gray-300)']; if(h>cap) return ['#7F1D1D','#fff']; if(h===cap) return ['#FCA5A5','#7F1D1D']; if(h>=6) return ['#FDE68A','#92400E']; return ['#BBF7D0','#166534']; }
+function renderTeamHeatmap(sel){
+  const el=document.getElementById('team-heatmap'); if(!el||!heatData) return;
+  const d=heatData, cap=d.capacity, days=[]; for(let i=0;i<d.days;i++){ const x=new Date(d.from+'T00:00:00'); x.setDate(x.getDate()+i); days.push(toDateInputValue(x)); }
+  const today=toDateInputValue(new Date());
+  const head=days.map(ds=>{ const x=new Date(ds+'T00:00:00'), we=x.getDay()===0||x.getDay()===6; return `<th style="font-size:9.5px;font-weight:${ds===today?800:600};color:${we?'var(--gray-400)':'var(--gray-600)'};padding:3px 2px;text-align:center;${ds===today?'border-bottom:2px solid #1B6FE4':''}">${x.toLocaleDateString('en-GB',{weekday:'short'})}<br>${x.getDate()}</th>`; }).join('');
+  const body=d.rows.map(r=>{
+    let total=0;
+    const cells=days.map(ds=>{ const c=r.byDay[ds], h=c?Math.round(c.hours*100)/100:0; total+=h; const [bg,fg]=heatColor(h,cap), on=sel&&sel.u===r.userId&&sel.d===ds;
+      return `<td onclick="pickHeat('${r.userId}','${ds}')" title="${h}h planned" style="cursor:pointer;text-align:center;font-size:10.5px;font-weight:700;background:${bg};color:${fg};border:${on?'2px solid #004880':'1px solid #fff'};border-radius:5px;height:28px;min-width:34px">${h||''}</td>`; }).join('');
+    return `<tr><td style="font-size:12px;font-weight:600;color:var(--navy);padding:2px 10px 2px 0;white-space:nowrap">${escapeHtml(r.name)}</td>${cells}<td style="font-size:11px;font-weight:700;color:var(--gray-600);padding-left:8px;text-align:right">${Math.round(total*100)/100}h</td></tr>`;
+  }).join('');
+  const colTot=days.map(ds=>{ const t=d.rows.reduce((a,r)=>a+((r.byDay[ds]||{}).hours||0),0); return `<td style="text-align:center;font-size:10px;color:var(--gray-500);font-weight:600;padding-top:3px">${t?Math.round(t*10)/10:''}</td>`; }).join('');
+  let detail='';
+  if(sel){ const r=d.rows.find(x=>x.userId===sel.u), c=r&&r.byDay[sel.d];
+    detail=`<div style="margin-top:10px;background:var(--gray-50);border-radius:8px;padding:10px 12px"><div style="font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px">${escapeHtml(r?r.name:'')} · ${new Date(sel.d+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long'})} — ${c?Math.round(c.hours*100)/100:0}h of ${cap}h · ${Math.max(0,cap-(c?c.hours:0))}h free</div>`+
+      (c?c.tasks.map(t=>`<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;padding:4px 0;border-top:1px dashed var(--gray-200)">${priorityFlagHtml(t.priority)}<span style="flex:1;min-width:140px">${escapeHtml(t.title)}</span>${t.core?`<span style="color:#4338CA;font-size:10px">★ ${escapeHtml(t.core)}</span>`:''}<span style="color:var(--gray-500)">${t.status==='done'?'Completed':t.status==='in_progress'?'In progress':'To do'}</span><b>${t.effortHours}h</b></div>`).join(''):'<div style="font-size:11.5px;color:var(--gray-500)">Nothing planned — the whole day is free.</div>')+'</div>'; }
+  const from=new Date(d.from+'T00:00:00'), to=new Date(d.to+'T00:00:00'), f=x=>x.toLocaleDateString('en-GB',{day:'2-digit',month:'short'});
+  el.innerHTML=`<div class="card" style="margin-bottom:14px;overflow-x:auto"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="card-title" style="margin:0">🔥 Team workload · hours per day</div>
+    <button class="btn-secondary" style="width:auto;padding:3px 10px" onclick="shiftHeat(-1)">‹</button><span style="font-size:12px;font-weight:600;color:var(--navy)">${f(from)} – ${f(to)}</span><button class="btn-secondary" style="width:auto;padding:3px 10px" onclick="shiftHeat(1)">›</button>
+    <span style="font-size:10.5px;color:var(--gray-500);margin-left:auto"><b style="color:#16A34A">■</b> under 6h <b style="color:#D97706">■</b> 6–8h <b style="color:#DC2626">■</b> full ${cap}h · empty = free · tasks only, meetings are private to each person</span></div>
+    <table style="border-collapse:separate;border-spacing:2px"><thead><tr><th></th>${head}<th></th></tr></thead><tbody>${body}<tr><td style="font-size:10px;color:var(--gray-500);font-weight:600">Team total</td>${colTot}<td></td></tr></tbody></table>${detail}</div>`;
+}
+function pickHeat(u,ds){ renderTeamHeatmap({u,d:ds}); }
+
 function priorityPickerHtml(current){
   return `<div id="task-prio-picker" data-value="${current||''}" style="display:flex;gap:6px;flex-wrap:wrap">`+
     ['urgent','important','good_to_do'].map(k=>{const m=TASK_PRIORITY_META[k];const on=current===k;
@@ -4661,6 +4720,7 @@ async function submitAddTask() {
 }
 
 async function loadTeamTasksSummary() {
+  loadTeamHeatmap();
   const el = document.getElementById('tasks-team-summary');
   document.getElementById('tasks-team-detail').innerHTML = '';
   el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--gray-400);font-size:13px">Loading…</div>';
