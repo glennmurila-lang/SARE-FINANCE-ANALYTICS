@@ -363,12 +363,24 @@ async function seed() {
     const titles = [
       { name:'Junior',       accessLevel:'analyst',   description:'Entry level — own work and own department reports' },
       { name:'Intermediate', accessLevel:'analyst',   description:'Experienced contributor — own work and own department reports' },
-      { name:'Senior',       accessLevel:'senior',    description:'Senior contributor — manager-level views of own department' },
       { name:'Manager',      accessLevel:'manager',   description:'Manages a team — sees and approves for own department' },
       { name:'Executive',    accessLevel:'executive', description:'Executive — all departments' },
     ];
     for (const t of titles) await titlesDb.insert({ ...t, createdAt:new Date() });
     console.log('Titles seeded');
+  }
+  // Retire the old "senior" access level (it behaved identically to "manager"): move
+  // every user, role and title that still carries it to manager, and drop the
+  // redundant "Senior" title, re-pointing anyone who held it to "Manager".
+  await db.update({ accessLevel:'senior' }, { $set:{ accessLevel:'manager' } }, { multi:true });
+  await rolesDb.update({ accessLevel:'senior' }, { $set:{ accessLevel:'manager' } }, { multi:true });
+  await titlesDb.update({ accessLevel:'senior' }, { $set:{ accessLevel:'manager' } }, { multi:true });
+  {
+    const seniorTitle = await titlesDb.findOne({ name:'Senior' });
+    if (seniorTitle) {
+      await db.update({ title:'Senior' }, { $set:{ title:'Manager', accessLevel:'manager' } }, { multi:true });
+      await titlesDb.remove({ _id:seniorTitle._id });
+    }
   }
   // Consultants (external / contract staff). Idempotent so existing deployments
   // pick the role and title up without a reseed. A consultant is a normal member
@@ -734,7 +746,9 @@ app.delete('/api/departments/:id', auth, adminOnly, async (req,res) => {
 });
 
 // ── Titles (levels that grant access) ─────────────────────────────────────────
-const ACCESS_LEVELS = ['analyst','senior','manager','executive'];
+const ACCESS_LEVELS = ['analyst','manager','executive'];
+// The old "senior" level was identical to "manager" in every permission check and has been retired.
+const normLevel = l => (l === 'senior' ? 'manager' : l);
 async function findTitle(name) {
   return titlesDb.findOne({ name:{ $regex:new RegExp(`^${escapeRegex(String(name).trim())}$`,'i') } });
 }
@@ -744,7 +758,7 @@ app.get('/api/titles', auth, async (req,res) => {
 });
 app.post('/api/titles', auth, adminOnly, async (req,res) => {
   try {
-    const { name, accessLevel, description } = req.body;
+    const { name, description } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     if (!name || !name.trim()) return res.status(400).json({ error:'Title name required' });
     if (!ACCESS_LEVELS.includes(accessLevel)) return res.status(400).json({ error:'Choose the access this title grants' });
     if (await findTitle(name)) return res.status(409).json({ error:'Title already exists' });
@@ -857,7 +871,7 @@ app.get('/api/roles', auth, async (req,res) => {
 });
 app.post('/api/roles', auth, adminOnly, async (req,res) => {
   try {
-    const { name, accessLevel, canSeeAllDepts, description } = req.body;
+    const { name, canSeeAllDepts, description } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     if (!name) return res.status(400).json({ error:'Role name required' });
     if (await rolesDb.findOne({ name:{ $regex:new RegExp(`^${escapeRegex(name)}$`,'i') } }))
       return res.status(409).json({ error:'Role already exists' });
@@ -865,7 +879,7 @@ app.post('/api/roles', auth, adminOnly, async (req,res) => {
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.put('/api/roles/:id', auth, adminOnly, async (req,res) => {
-  try { await rolesDb.update({ _id:req.params.id }, { $set:{ name:req.body.name, accessLevel:req.body.accessLevel, canSeeAllDepts:req.body.canSeeAllDepts, description:req.body.description } }); res.json({ success:true }); }
+  try { await rolesDb.update({ _id:req.params.id }, { $set:{ name:req.body.name, accessLevel:normLevel(req.body.accessLevel), canSeeAllDepts:req.body.canSeeAllDepts, description:req.body.description } }); res.json({ success:true }); }
   catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.delete('/api/roles/:id', auth, adminOnly, async (req,res) => {
@@ -907,7 +921,7 @@ app.get('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, password, role, title, department, accessLevel, org, sendWelcomeEmail } = req.body;
+    const { name, email, password, role, title, department, org, sendWelcomeEmail } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     if (!name||!email||!password) return res.status(400).json({ error:'Name, email, password required' });
     if (await db.findOne({ email:{ $regex:new RegExp(`^${email}$`,'i') } }))
       return res.status(409).json({ error:'Email already exists' });
@@ -932,7 +946,7 @@ app.post('/api/admin/users', auth, adminOnly, async (req,res) => {
 
 app.put('/api/admin/users/:id', auth, adminOnly, async (req,res) => {
   try {
-    const { name, email, role, title, department, accessLevel, org, active, password, onLeave } = req.body;
+    const { name, email, role, title, department, org, active, password, onLeave } = req.body; const accessLevel = normLevel(req.body.accessLevel);
     const user = await db.findOne({ _id:req.params.id }, { password:0 });
     const update = { name, email:email?.toLowerCase(), role:normalizeRole(role), department, accessLevel, org, active };
     if (title) {
