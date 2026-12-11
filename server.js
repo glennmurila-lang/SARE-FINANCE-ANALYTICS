@@ -735,8 +735,11 @@ app.post('/api/auth/change-password', auth, async (req,res) => {
 });
 
 // ── Departments ───────────────────────────────────────────────────────────────
+// Lists come back in A–Z order so every screen that shows them is consistent.
+const byNameAZ = (a,b) => String(a.name||'').localeCompare(String(b.name||''), undefined, { sensitivity:'base' });
+
 app.get('/api/departments', auth, async (req,res) => {
-  try { res.json(await deptDb.find({})); }
+  try { res.json((await deptDb.find({})).sort(byNameAZ)); }
   catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.post('/api/departments', auth, adminOnly, async (req,res) => {
@@ -771,7 +774,7 @@ async function findTitle(name) {
   return titlesDb.findOne({ name:{ $regex:new RegExp(`^${escapeRegex(String(name).trim())}$`,'i') } });
 }
 app.get('/api/titles', auth, async (req,res) => {
-  try { res.json((await titlesDb.find({})).sort((a,b) => ACCESS_LEVELS.indexOf(a.accessLevel) - ACCESS_LEVELS.indexOf(b.accessLevel) || a.createdAt - b.createdAt)); }
+  try { res.json((await titlesDb.find({})).sort(byNameAZ)); }
   catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.post('/api/titles', auth, adminOnly, async (req,res) => {
@@ -884,7 +887,7 @@ app.put('/api/team/consultants/:id', auth, async (req,res) => {
 
 // ── Roles ─────────────────────────────────────────────────────────────────────
 app.get('/api/roles', auth, async (req,res) => {
-  try { res.json(await rolesDb.find({})); }
+  try { res.json((await rolesDb.find({})).sort(byNameAZ)); }
   catch(e) { res.status(500).json({ error:e.message }); }
 });
 app.post('/api/roles', auth, adminOnly, async (req,res) => {
@@ -952,7 +955,7 @@ app.get('/api/team/count', auth, async (req,res) => {
 });
 
 app.get('/api/admin/users', auth, adminOnly, async (req,res) => {
-  try { res.json((await db.find({},{ password:0 })).map(u=>({ ...u, id:u._id }))); }
+  try { res.json((await db.find({},{ password:0 })).map(u=>({ ...u, id:u._id })).sort(byNameAZ)); }
   catch(e) { res.status(500).json({ error:e.message }); }
 });
 
@@ -1068,7 +1071,7 @@ app.get('/api/dept/members', auth, async (req,res) => {
     const visibleDepts = isExec ? null : await getVisibleDepartments(req.user);
     const query = visibleDepts ? { department: { $in: visibleDepts } } : {};
     const users = await db.find(query, { password:0 });
-    res.json(users.map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, title:u.title||null, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
+    res.json(users.sort(byNameAZ).map(u=>({ id:u._id, name:u.name, email:u.email, role:u.role, department:u.department, accessLevel:u.accessLevel, title:u.title||null, active:u.active, onLeave:!!u.onLeave, lastLogin:u.lastLogin })));
   } catch(e) { res.status(500).json({ error:e.message }); }
 });
 
